@@ -1,0 +1,884 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { supabase } from "@/lib/supabase";
+import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff } from "lucide-react";
+
+export default function AdminPage() {
+  const [session, setSession] = useState<any>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  // Recovery State
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [recoveryStep, setRecoveryStep] = useState(1); // 1: Email, 2: OTP/NewPass
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [recoveryOTP, setRecoveryOTP] = useState("");
+  const [recoveryNewPassword, setRecoveryNewPassword] = useState("");
+  const [recoveryError, setRecoveryError] = useState("");
+  const [recoveryLoading, setRecoveryLoading] = useState(false);
+  const [recoverySuccess, setRecoverySuccess] = useState(false);
+
+  // UI State
+  const [showSecurity, setShowSecurity] = useState(false);
+
+  const [bookings, setBookings] = useState<any[]>([]);
+  const [timeBlocks, setTimeBlocks] = useState<any[]>([]);
+  const [filterStatus, setFilterStatus] = useState("All");
+  
+  const [blockDate, setBlockDate] = useState("");
+  const [blockSlot, setBlockSlot] = useState("");
+  const [blockReason, setBlockReason] = useState("");
+
+  // Add Admin states
+  const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [newAdminPassword, setNewAdminPassword] = useState("");
+  const [newAdminLoading, setNewAdminLoading] = useState(false);
+  const [newAdminSuccess, setNewAdminSuccess] = useState("");
+  const [newAdminError, setNewAdminError] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const [adminsList, setAdminsList] = useState<any[]>([]);
+  const [loadingAdmins, setLoadingAdmins] = useState(false);
+  const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
+  const [editDate, setEditDate] = useState("");
+  const [editSlot, setEditSlot] = useState("");
+
+  const TIME_SLOTS = ["ALL", "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"];
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setLoading(false);
+      if (session) {
+        fetchData();
+        fetchAdmins(session.access_token);
+      }
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      if (session) {
+        fetchData();
+        fetchAdmins(session.access_token);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const fetchData = async () => {
+    // Basic data fetch for all admins
+    const { data: bData } = await supabase.from("bookings").select("*").order("created_at", { ascending: false });
+    const { data: tData } = await supabase.from("time_blocks").select("*").order("blocked_date", { ascending: false });
+    setBookings(bData || []);
+    setTimeBlocks(tData || []);
+
+    // Only fetch admin list if master admin
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user?.email === 'admin@pcfix.com') {
+      fetchAdmins(session.access_token);
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) alert(error.message);
+    setLoading(false);
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+  };
+
+  const fetchAdmins = async (token: string) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user?.email !== 'admin@pcfix.com') return;
+
+    setLoadingAdmins(true);
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/admin-users?action=list`, {
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      const data = await res.json();
+      if (data.users) setAdminsList(data.users);
+    } catch (e) {
+      console.error("Security fetch error:", e);
+    } finally {
+      setLoadingAdmins(false);
+    }
+  };
+
+  const updateStatus = async (id: string, status: string) => {
+    await supabase.from("bookings").update({ status }).eq("id", id);
+    fetchData();
+  };
+
+  const updateBookingDate = async (id: string) => {
+    if (!editDate) return;
+    await supabase.from("bookings").update({ 
+      preferred_date: editDate,
+      preferred_time_slot: editSlot || bookings.find(b => b.id === id)?.preferred_time_slot 
+    }).eq("id", id);
+    setEditingBookingId(null);
+    fetchData();
+  };
+
+  const deleteBooking = async (id: string) => {
+    if (confirm("Are you sure you want to delete this booking?")) {
+      await supabase.from("bookings").delete().eq("id", id);
+      fetchData();
+    }
+  };
+
+  const handleAddBlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const { error } = await supabase.from("time_blocks").insert([{
+      blocked_date: blockDate,
+      blocked_time_slot: blockSlot,
+      reason: blockReason || "Admin Blocked"
+    }]);
+    if (error) alert(error.message);
+    else {
+      setBlockDate(""); setBlockSlot(""); setBlockReason("");
+      fetchData();
+    }
+  };
+
+  const deleteBlock = async (id: string) => {
+    await supabase.from("time_blocks").delete().eq("id", id);
+    fetchData();
+  };
+
+  const handleAddAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNewAdminLoading(true);
+    setNewAdminError("");
+    setNewAdminSuccess("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/create-admin`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${session?.access_token}`,
+          },
+          body: JSON.stringify({ email: newAdminEmail, password: newAdminPassword }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        setNewAdminError(json.error || "Failed to create admin");
+      } else {
+        setNewAdminSuccess(`✓ Admin created: ${json.user?.email}`);
+        setNewAdminEmail("");
+        setNewAdminPassword("");
+        fetchAdmins(session?.access_token || "");
+      }
+    } catch {
+      setNewAdminError("Network error. Please try again.");
+    } finally {
+      setNewAdminLoading(false);
+    }
+  };
+
+  const handleDeleteAdmin = async (adminId: string) => {
+    if (!confirm("Are you sure you want to delete this admin account?")) return;
+    const { data: { session } } = await supabase.auth.getSession();
+    await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/admin-users`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session?.access_token}` },
+      body: JSON.stringify({ id: adminId })
+    });
+    fetchAdmins(session?.access_token || "");
+  };
+
+  const handleDeactivateAdmin = async (adminId: string, isDeactivated: boolean) => {
+    if (!confirm(`Are you sure you want to ${isDeactivated ? 'activate' : 'deactivate'} this admin?`)) return;
+    const { data: { session } } = await supabase.auth.getSession();
+    await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/admin-users?action=deactivate`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session?.access_token}` },
+      body: JSON.stringify({ id: adminId, deactivate: !isDeactivated })
+    });
+    fetchAdmins(session?.access_token || "");
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newAdminPassword.length < 6) return alert("Password must be at least 6 characters");
+    
+    const { data: { session } } = await supabase.auth.getSession();
+    const userEmail = session?.user?.email;
+
+    const { error } = await supabase.auth.updateUser({ password: newAdminPassword });
+    if (error) alert("Error changing password: " + error.message);
+    else {
+      // Trigger security notification
+      try {
+        await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/notify-security`, {
+          method: "POST",
+          headers: { 
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${session?.access_token}`
+          },
+          body: JSON.stringify({ 
+            type: "PASSWORD_CHANGE",
+            email: userEmail,
+            timestamp: new Date().toISOString()
+          })
+        });
+      } catch (err) {
+        console.warn("Notification trigger failed, but password was updated.");
+      }
+
+      alert("Password updated successfully!");
+      setNewAdminPassword("");
+    }
+  };
+
+  const handleSendRecoveryOTP = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryLoading(true);
+    setRecoveryError("");
+    const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail);
+    if (error) setRecoveryError(error.message);
+    else setRecoveryStep(2);
+    setRecoveryLoading(false);
+  };
+
+  const handleVerifyAndReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveryLoading(true);
+    setRecoveryError("");
+    
+    // Note: Supabase's verifyOtp for recovery often handles the session automatically
+    const { error: verifyError } = await supabase.auth.verifyOtp({
+      email: recoveryEmail,
+      token: recoveryOTP,
+      type: 'recovery'
+    });
+
+    if (verifyError) {
+      setRecoveryError(verifyError.message);
+      setRecoveryLoading(false);
+      return;
+    }
+
+    const { error: updateError } = await supabase.auth.updateUser({
+      password: recoveryNewPassword
+    });
+
+    if (updateError) setRecoveryError(updateError.message);
+    else {
+      setRecoverySuccess(true);
+      setTimeout(() => {
+        setIsRecovering(false);
+        setRecoveryStep(1);
+        setRecoverySuccess(false);
+      }, 3000);
+    }
+    setRecoveryLoading(false);
+  };
+
+  if (loading) return (
+    <div className="flex items-center justify-center min-h-screen bg-gray-50">
+      <div className="text-center">
+        <div className="w-10 h-10 border-4 border-[#7B2FBE] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+        <p className="text-gray-500 font-medium">Loading...</p>
+      </div>
+    </div>
+  );
+
+  if (!session) {
+    return (
+      <div className="flex items-center justify-center min-h-screen bg-[#F8F9FA] relative overflow-hidden">
+        {/* Decorative background elements */}
+        <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-purple-100/50 rounded-full blur-[120px] -mr-64 -mt-64" />
+        <div className="absolute bottom-0 left-0 w-[500px] h-[500px] bg-indigo-100/30 rounded-full blur-[120px] -ml-64 -mb-64" />
+
+        <div className="w-full max-w-md relative z-10 px-6">
+          <div className="text-center mb-10">
+            <div className="inline-block p-4 bg-purple-50 rounded-3xl mb-6 shadow-inner">
+              <LayoutDashboard size={32} className="text-[#7B2FBE]" />
+            </div>
+            <h1 className="text-3xl font-black text-gray-900 tracking-tight">Admin Console</h1>
+            <p className="text-gray-400 text-sm font-medium mt-1">
+              {isRecovering ? "Security Recovery Protocol" : "Secure Authentication Protocol"}
+            </p>
+          </div>
+
+          <motion.div 
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-white/80 backdrop-blur-xl rounded-[2rem] border border-white shadow-2xl shadow-purple-100/50 p-10"
+          >
+            {!isRecovering ? (
+              <form onSubmit={handleLogin} className="space-y-6">
+                <div>
+                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">Account Email</label>
+                  <input
+                    type="email" required value={email} onChange={e => setEmail(e.target.value)}
+                    className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all shadow-inner"
+                    placeholder="Enter Email"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">Pass-Key</label>
+                  <input
+                    type="password" required value={password} onChange={e => setPassword(e.target.value)}
+                    className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all shadow-inner"
+                    placeholder="••••••••"
+                  />
+                </div>
+                <button
+                  type="submit" disabled={loading}
+                  className="w-full py-4.5 bg-gray-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-black transition-all hover:shadow-2xl active:scale-[0.98] disabled:opacity-50"
+                >
+                  {loading ? "Authenticating..." : "Login"}
+                </button>
+                <div className="text-center">
+                  <button 
+                    type="button" 
+                    onClick={() => setIsRecovering(true)}
+                    className="text-[10px] font-black text-[#7B2FBE] uppercase tracking-widest hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="space-y-6">
+                {recoverySuccess ? (
+                  <div className="text-center py-6">
+                    <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-4">
+                      <CheckCircle className="text-green-500" size={32} />
+                    </div>
+                    <p className="text-sm font-black text-gray-900 uppercase tracking-widest">Key Updated Successfully</p>
+                    <p className="text-[10px] text-gray-400 font-bold mt-2">Redirecting to login...</p>
+                  </div>
+                ) : recoveryStep === 1 ? (
+                  <form onSubmit={handleSendRecoveryOTP} className="space-y-6">
+                    <div>
+                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">Recovery Email</label>
+                      <input
+                        type="email" required value={recoveryEmail} onChange={e => setRecoveryEmail(e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-4 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all"
+                        placeholder="Enter your email"
+                      />
+                    </div>
+                    {recoveryError && <p className="text-[10px] text-red-500 font-black uppercase ml-1">{recoveryError}</p>}
+                    <button
+                      type="submit" disabled={recoveryLoading}
+                      className="w-full py-4.5 bg-[#7B2FBE] text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-[#6a28a5] transition-all hover:shadow-2xl active:scale-[0.98] disabled:opacity-50"
+                    >
+                      {recoveryLoading ? "Processing..." : "Send Reset Code"}
+                    </button>
+                    <button 
+                      type="button" onClick={() => setIsRecovering(false)}
+                      className="w-full text-[10px] font-black text-gray-400 uppercase tracking-widest hover:text-gray-600"
+                    >
+                      Back to Login
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleVerifyAndReset} className="space-y-6">
+                    <div className="bg-purple-50 p-4 rounded-2xl border border-purple-100 mb-2">
+                      <p className="text-[10px] text-[#7B2FBE] font-black uppercase tracking-widest leading-relaxed">
+                        Enter the 6-digit code sent to your email and your new password.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">OTP Code</label>
+                      <input
+                        type="text" required value={recoveryOTP} onChange={e => setRecoveryOTP(e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-4 text-center text-lg font-black tracking-[0.5em] focus:outline-none focus:border-[#7B2FBE] transition-all"
+                        placeholder="000000"
+                        maxLength={6}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">New Pass-Key</label>
+                      <input
+                        type="password" required minLength={6} value={recoveryNewPassword} onChange={e => setRecoveryNewPassword(e.target.value)}
+                        className="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-4 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all"
+                        placeholder="Min 6 characters"
+                      />
+                    </div>
+                    {recoveryError && <p className="text-[10px] text-red-500 font-black uppercase ml-1">{recoveryError}</p>}
+                    <button
+                      type="submit" disabled={recoveryLoading}
+                      className="w-full py-4.5 bg-[#7B2FBE] text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-[#6a28a5] transition-all hover:shadow-2xl active:scale-[0.98] disabled:opacity-50"
+                    >
+                      {recoveryLoading ? "Verifying..." : "Confirm Reset"}
+                    </button>
+                    <button 
+                      type="button" onClick={() => setRecoveryStep(1)}
+                      className="w-full text-[10px] font-black text-gray-400 uppercase tracking-widest hover:text-gray-600"
+                    >
+                      Resend Code?
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </motion.div>
+          
+          <p className="text-center mt-8 text-xs text-gray-400 font-medium tracking-wide">
+            &copy; {new Date().getFullYear()} PCFIX IT Solutions. Authorized Personnel Only.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const total = bookings.length;
+  const pending = bookings.filter(b => b.status === "Pending").length;
+  const completed = bookings.filter(b => b.status === "Completed").length;
+  const today = bookings.filter(b => new Date(b.created_at).toDateString() === new Date().toDateString()).length;
+  const filteredBookings = filterStatus === "All" ? bookings : bookings.filter(b => b.status === filterStatus);
+
+  const statusColors: Record<string, string> = {
+    "Pending": "bg-yellow-100 text-yellow-700",
+    "Confirmed": "bg-blue-100 text-blue-700",
+    "Engineer Assigned": "bg-indigo-100 text-indigo-700",
+    "On The Way": "bg-orange-100 text-orange-700",
+    "Completed": "bg-green-100 text-green-700",
+    "Cancelled": "bg-red-100 text-red-700",
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8F9FA]">
+      {/* Top Navbar */}
+      <nav className="bg-white/80 backdrop-blur-xl border-b border-gray-100 sticky top-0 z-50">
+        <div className="max-w-[1600px] mx-auto px-6 md:px-10 py-5 flex items-center justify-between">
+          <div className="flex items-center gap-4">
+            <div className="w-10 h-10 rounded-2xl flex items-center justify-center shadow-lg shadow-purple-200" style={{ background: "linear-gradient(135deg, #7B2FBE, #9b4de0)" }}>
+              <LayoutDashboard size={20} className="text-white" />
+            </div>
+            <div>
+              <span className="font-black text-xl tracking-tighter" style={{ fontFamily: "Arial Black, sans-serif", color: "#7B2FBE" }}>PCFIX</span>
+              <p className="text-gray-400 text-[10px] font-black uppercase tracking-[0.2em] leading-none mt-1">Admin Command Center</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-6">
+            <div className="hidden sm:flex flex-col items-end">
+              <p className="text-xs font-black text-gray-900">{session.user.email}</p>
+              <p className="text-[10px] text-[#7B2FBE] font-bold uppercase tracking-wider">Super Admin</p>
+            </div>
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-2 text-xs font-black text-red-500 bg-red-50 hover:bg-red-100 px-5 py-3 rounded-xl transition-all active:scale-95"
+            >
+              <LogOut size={16} /> LOGOUT
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      <div className="max-w-[1600px] mx-auto px-6 md:px-10 py-10">
+        {/* Page Title */}
+        <div className="mb-12 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div>
+            <h1 className="text-3xl font-black text-gray-900 tracking-tight">
+              {showSecurity ? "Security Control Center" : "Dashboard Overview"}
+            </h1>
+            <div className="flex items-center gap-4 mt-1">
+              <p className="text-gray-400 text-sm font-medium">
+                {showSecurity ? "Master access and personnel management" : "Real-time metrics and booking management"}
+              </p>
+              {session?.user?.email === 'admin@pcfix.com' && (
+                <button 
+                  onClick={() => setShowSecurity(!showSecurity)}
+                  className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${showSecurity ? 'bg-gray-900 text-white shadow-lg' : 'bg-white text-gray-400 border border-gray-100 hover:border-purple-200 hover:text-purple-600'}`}
+                >
+                  {showSecurity ? <LayoutDashboard size={12} /> : <ShieldCheck size={12} />}
+                  {showSecurity ? 'Back to Dashboard' : 'Security Access'}
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="hidden md:flex items-center gap-3 bg-white px-4 py-2 rounded-2xl border border-gray-100 shadow-sm">
+            <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
+            <span className="text-[10px] font-black text-gray-500 uppercase tracking-widest">System Live</span>
+          </div>
+        </div>
+
+        {!showSecurity ? <>
+            {/* Stats Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
+              {[
+                { label: "Total Bookings", value: total, icon: Users, color: "from-purple-500 to-[#7B2FBE]", shadow: "shadow-purple-200" },
+                { label: "Pending Tasks", value: pending, icon: AlertCircle, color: "from-amber-400 to-orange-500", shadow: "shadow-orange-100" },
+                { label: "Completed", value: completed, icon: CheckCircle, color: "from-emerald-400 to-green-600", shadow: "shadow-green-100" },
+                { label: "New Today", value: today, icon: Calendar, color: "from-blue-400 to-indigo-600", shadow: "shadow-blue-100" },
+              ].map((stat, i) => (
+                <motion.div 
+                  key={i} 
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: i * 0.1 }}
+                  className="bg-white rounded-[2rem] border border-gray-100 shadow-xl shadow-gray-200/40 p-6 flex items-center gap-6 relative overflow-hidden group hover:-translate-y-1 transition-all"
+                >
+                  <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 bg-gradient-to-br ${stat.color} text-white shadow-lg ${stat.shadow}`}>
+                    <stat.icon size={24} />
+                  </div>
+                  <div className="relative z-10">
+                    <p className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-1">{stat.label}</p>
+                    <p className="text-3xl font-black text-gray-900">{stat.value}</p>
+                  </div>
+                  <div className="absolute -right-4 -bottom-4 opacity-[0.03] group-hover:scale-110 transition-transform">
+                    <stat.icon size={100} />
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
+          {/* Bookings Table */}
+          <div className="xl:col-span-2">
+            <div className="bg-white rounded-[2.5rem] border border-gray-100 shadow-xl shadow-gray-200/30 overflow-hidden">
+              <div className="p-8 border-b border-gray-50 flex items-center justify-between flex-wrap gap-6">
+                <div>
+                  <h2 className="text-xl font-black text-gray-900">Recent Bookings</h2>
+                  <p className="text-gray-400 text-xs font-bold uppercase tracking-wider mt-1">{filteredBookings.length} records found</p>
+                </div>
+                <div className="flex items-center gap-4">
+                  <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Filter:</span>
+                  <select
+                    value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
+                    className="border-2 border-purple-50 rounded-2xl px-5 py-2.5 text-xs font-black text-[#7B2FBE] bg-purple-50/50 focus:outline-none focus:border-[#7B2FBE] focus:ring-4 focus:ring-purple-100/50 cursor-pointer transition-all"
+                  >
+                    <option value="All">All Status</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Confirmed">Confirmed</option>
+                    <option value="Engineer Assigned">Engineer Assigned</option>
+                    <option value="On The Way">On The Way</option>
+                    <option value="Completed">Completed</option>
+                    <option value="Cancelled">Cancelled</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50/50">
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">Customer</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">Service & Device</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">Schedule</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">Status</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredBookings.map((b) => (
+                      <tr key={b.id} className="hover:bg-purple-50/10 transition-colors group">
+                        <td className="px-8 py-6">
+                          <div className="flex items-center gap-4">
+                            <div className="w-10 h-10 bg-gray-100 rounded-xl flex items-center justify-center font-black text-gray-400 text-xs shadow-inner">
+                              {b.full_name.charAt(0)}
+                            </div>
+                            <div>
+                              <p className="font-black text-gray-900 leading-none mb-1.5">{b.full_name}</p>
+                              <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">{b.phone_number}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-8 py-6">
+                          <p className="text-sm font-bold text-gray-700 mb-1">{b.service_needed}</p>
+                          <span className="inline-block px-2 py-0.5 bg-purple-50 text-[#7B2FBE] text-[9px] font-black uppercase tracking-wider rounded-md border border-purple-100">
+                            {b.device_type}
+                          </span>
+                        </td>
+                        <td className="px-8 py-6">
+                          {editingBookingId === b.id ? (
+                            <div className="flex flex-col gap-2">
+                              <input 
+                                type="date" 
+                                value={editDate} 
+                                onChange={e => setEditDate(e.target.value)}
+                                className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-2 text-xs font-bold text-[#7B2FBE] focus:bg-white transition-all outline-none"
+                              />
+                              <select
+                                value={editSlot}
+                                onChange={e => setEditSlot(e.target.value)}
+                                className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-2 text-xs font-bold text-[#7B2FBE] focus:bg-white transition-all outline-none"
+                              >
+                                {TIME_SLOTS.filter(s => s !== "ALL").map(s => (
+                                  <option key={s} value={s}>{s}</option>
+                                ))}
+                              </select>
+                              <div className="flex gap-2">
+                                <button onClick={() => updateBookingDate(b.id)} className="flex-1 bg-gray-900 text-white px-3 py-2 rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-black transition-all">Save</button>
+                                <button onClick={() => setEditingBookingId(null)} className="flex-1 bg-gray-100 text-gray-500 px-3 py-2 rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex items-center gap-2">
+                                <p className="text-sm font-bold text-gray-900">{b.preferred_date}</p>
+                                <button 
+                                  onClick={() => { setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
+                                  className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-[#7B2FBE] transition-all"
+                                >
+                                  <Calendar size={12} />
+                                </button>
+                              </div>
+                              <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest leading-none">{b.preferred_time_slot}</p>
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-8 py-6">
+                          <select
+                            value={b.status}
+                            onChange={(e) => updateStatus(b.id, e.target.value)}
+                            className={`text-[9px] font-black uppercase tracking-[0.1em] px-4 py-2.5 rounded-2xl border-0 focus:outline-none focus:ring-4 focus:ring-opacity-20 cursor-pointer transition-all ${statusColors[b.status] || "bg-gray-100 text-gray-600"}`}
+                          >
+                            <option value="Pending">Pending</option>
+                            <option value="Confirmed">Confirmed</option>
+                            <option value="Engineer Assigned">Assigned</option>
+                            <option value="On The Way">En Route</option>
+                            <option value="Completed">Done</option>
+                            <option value="Cancelled">Void</option>
+                          </select>
+                        </td>
+                        <td className="px-8 py-6 text-right">
+                          <button onClick={() => deleteBooking(b.id)} className="p-3 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-2xl transition-all active:scale-90 opacity-0 group-hover:opacity-100">
+                            <Trash2 size={16} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {filteredBookings.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="text-center py-24 text-gray-400">
+                          <div className="w-16 h-16 bg-gray-50 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-gray-100 shadow-inner">
+                            <Calendar size={24} className="opacity-20" />
+                          </div>
+                          <p className="font-black uppercase tracking-widest text-[10px]">Access record empty</p>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          {/* Slot Management */}
+          <div className="space-y-8">
+            <div className="bg-white rounded-[2.5rem] border border-gray-100 shadow-xl shadow-gray-200/30 p-10">
+              <div className="flex items-center gap-5 mb-10">
+                <div className="w-14 h-14 bg-purple-50 rounded-2xl flex items-center justify-center shadow-inner">
+                  <Clock size={24} className="text-[#7B2FBE]" />
+                </div>
+                <div>
+                  <h2 className="text-2xl font-black text-gray-900">Block Slots</h2>
+                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mt-1">Operational Availability</p>
+                </div>
+              </div>
+
+              <form onSubmit={handleAddBlock} className="space-y-6">
+                <div className="grid grid-cols-1 gap-6">
+                  <div>
+                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Target Date</label>
+                    <input
+                      type="date" required value={blockDate} onChange={e => setBlockDate(e.target.value)}
+                      min={new Date().toISOString().split('T')[0]}
+                      className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-6 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Time Window</label>
+                    <select
+                      value={blockSlot} onChange={e => setBlockSlot(e.target.value)}
+                      className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-6 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all cursor-pointer"
+                    >
+                      <option value="">Select Slot</option>
+                      {TIME_SLOTS.map(slot => (
+                        <option key={slot} value={slot}>{slot === "ALL" ? "Full Day (ALL)" : slot}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Reason for Closure</label>
+                    <input
+                      type="text" required value={blockReason} onChange={e => setBlockReason(e.target.value)}
+                      className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-6 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all"
+                      placeholder="e.g. Maintenance"
+                    />
+                  </div>
+                </div>
+                <button type="submit" className="w-full py-4.5 bg-gray-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-black transition-all hover:shadow-2xl active:scale-[0.98] mt-4">
+                  Apply Restriction
+                </button>
+              </form>
+
+              {/* Active Blocks */}
+              <div className="mt-12 pt-10 border-t border-gray-50">
+                <h3 className="text-[10px] font-black text-gray-900 uppercase tracking-[0.2em] mb-8 flex items-center gap-3">
+                  <div className="w-1.5 h-4 bg-red-500 rounded-full" /> Active Restrictions
+                </h3>
+                <div className="space-y-4">
+                  {timeBlocks.length === 0 && (
+                    <div className="text-center py-10 bg-gray-50/50 rounded-3xl border border-dashed border-gray-200">
+                      <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">No active blocks</p>
+                    </div>
+                  )}
+                  {timeBlocks.map(tb => (
+                    <div key={tb.id} className="flex justify-between items-center bg-white border border-gray-100 p-5 rounded-2xl group hover:border-red-100 hover:shadow-lg hover:shadow-red-50 transition-all">
+                      <div>
+                        <p className="text-sm font-black text-gray-900 mb-1">{tb.blocked_date}</p>
+                        <div className="flex items-center gap-3">
+                          <span className="text-[9px] text-red-500 font-black uppercase tracking-wider bg-red-50 px-2 py-0.5 rounded-md">{tb.blocked_time_slot}</span>
+                          <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider">· {tb.reason}</span>
+                        </div>
+                      </div>
+                      <button onClick={() => deleteBlock(tb.id)} className="p-2.5 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-90 opacity-0 group-hover:opacity-100">
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+          </> : session?.user?.email === 'admin@pcfix.com' ? (
+            <motion.div 
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              className="bg-white rounded-[2.5rem] border border-gray-100 shadow-xl shadow-gray-200/30 p-10 overflow-hidden"
+            >
+            <div className="flex items-center gap-5 mb-10">
+              <div className="w-14 h-14 rounded-2xl flex items-center justify-center bg-purple-50 shadow-inner">
+                <ShieldCheck size={24} className="text-[#7B2FBE]" />
+              </div>
+              <div>
+                <h2 className="text-2xl font-black text-gray-900">Security & Administration</h2>
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mt-1">Master Access Control · Restricted Section</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
+              {/* Create Admin / Change Password */}
+              <div className="space-y-10">
+                <div className="bg-[#F8F9FA] rounded-[2rem] p-8 border border-gray-100">
+                  <h3 className="text-xs font-black text-gray-900 uppercase tracking-widest mb-6 flex items-center gap-2">
+                    <div className="w-1.5 h-4 bg-[#7B2FBE] rounded-full" /> Update My Password
+                  </h3>
+                  <form onSubmit={handleChangeOwnPassword} className="space-y-4">
+                    <div>
+                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">New Password</label>
+                      <input
+                        type="password" required minLength={6}
+                        value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)}
+                        placeholder="Enter new secure password"
+                        className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
+                      />
+                    </div>
+                    <button type="submit" className="w-full py-4 bg-gray-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-black hover:shadow-xl transition-all active:scale-[0.98]">
+                      Save
+                    </button>
+                    <p className="text-[9px] text-gray-400 text-center font-bold uppercase tracking-wider">A security alert will be sent to your email.</p>
+                  </form>
+                </div>
+
+                <div className="bg-[#F8F9FA] rounded-[2rem] p-8 border border-gray-100">
+                  <h3 className="text-xs font-black text-gray-900 uppercase tracking-widest mb-6 flex items-center gap-2">
+                    <div className="w-1.5 h-4 bg-[#7B2FBE] rounded-full" /> Create Sub-Admin
+                  </h3>
+                  <form onSubmit={handleAddAdmin} className="space-y-4">
+                    <div>
+                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Admin Email</label>
+                      <input
+                        type="email" required value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)}
+                        placeholder="admin-name@pcfix.com"
+                        className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Access Password</label>
+                      <div className="relative">
+                        <input
+                          type={showNewPassword ? "text" : "password"} required minLength={6}
+                          value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 pr-12 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
+                        />
+                        <button type="button" onClick={() => setShowNewPassword(!showNewPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#7B2FBE] transition-colors">
+                          {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                        </button>
+                      </div>
+                    </div>
+                    {newAdminError && <p className="text-[10px] text-red-500 font-black uppercase ml-1">{newAdminError}</p>}
+                    {newAdminSuccess && <p className="text-[10px] text-green-600 font-black uppercase ml-1">{newAdminSuccess}</p>}
+                    <button type="submit" disabled={newAdminLoading} className="w-full py-4 bg-[#7B2FBE] text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-[#6a28a5] disabled:opacity-50 transition-all hover:shadow-xl shadow-purple-100 active:scale-[0.98]">
+                      {newAdminLoading ? "Processing..." : "Authorize Admin"}
+                    </button>
+                  </form>
+                </div>
+              </div>
+
+              {/* Admin List */}
+              <div>
+                <h3 className="text-xs font-black text-gray-900 uppercase tracking-widest mb-6 flex items-center gap-3">
+                  <Users size={16} className="text-[#7B2FBE]" /> Authorized Personnel
+                </h3>
+                <div className="bg-white border border-gray-100 rounded-[2rem] overflow-hidden shadow-lg shadow-gray-200/20">
+                  {loadingAdmins ? (
+                    <div className="p-10 text-center">
+                      <div className="w-8 h-8 border-4 border-purple-100 border-t-[#7B2FBE] rounded-full animate-spin mx-auto mb-4" />
+                      <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">Fetching data...</p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-gray-50">
+                      {adminsList.map(admin => {
+                        const isMe = session?.user?.id === admin.id;
+                        const isDeactivated = admin.banned_until != null;
+                        return (
+                          <div key={admin.id} className={`p-6 flex items-center justify-between transition-colors ${isDeactivated ? 'bg-red-50/20' : 'hover:bg-gray-50/50'}`}>
+                            <div className="overflow-hidden pr-4">
+                              <div className="flex items-center gap-3 mb-1">
+                                <p className="text-sm font-black text-gray-900 truncate">
+                                  {admin.email}
+                                </p>
+                                <div className="flex gap-2 shrink-0">
+                                  {isMe && <span className="bg-green-100 text-green-700 text-[8px] px-2 py-1 rounded-lg font-black uppercase tracking-wider">You</span>}
+                                  {isDeactivated && <span className="bg-red-100 text-red-700 text-[8px] px-2 py-1 rounded-lg font-black uppercase tracking-wider">Revoked</span>}
+                                </div>
+                              </div>
+                              <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Access Granted: {new Date(admin.created_at).toLocaleDateString()}</p>
+                            </div>
+                            {!isMe && (
+                              <div className="flex items-center gap-3">
+                                <button 
+                                  onClick={() => handleDeactivateAdmin(admin.id, isDeactivated)}
+                                  className={`text-[9px] px-4 py-2 rounded-xl font-black uppercase tracking-widest transition-all ${isDeactivated ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-amber-100 text-amber-700 hover:bg-amber-200'}`}
+                                >
+                                  {isDeactivated ? 'Restore' : 'Revoke'}
+                                </button>
+                                <button onClick={() => handleDeleteAdmin(admin.id)} className="text-gray-300 hover:text-red-500 transition-all p-2 hover:bg-red-50 rounded-xl">
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
