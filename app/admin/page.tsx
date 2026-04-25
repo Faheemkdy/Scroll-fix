@@ -27,6 +27,9 @@ export default function AdminPage() {
   const [bookings, setBookings] = useState<any[]>([]);
   const [timeBlocks, setTimeBlocks] = useState<any[]>([]);
   const [filterStatus, setFilterStatus] = useState("All");
+  const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [expandedBookingId, setExpandedBookingId] = useState<string | null>(null);
   
   const [blockDate, setBlockDate] = useState("");
   const [blockSlot, setBlockSlot] = useState("");
@@ -112,7 +115,30 @@ export default function AdminPage() {
   };
 
   const updateStatus = async (id: string, status: string) => {
+    const { data: booking } = await supabase.from("bookings").select("*").eq("id", id).single();
     await supabase.from("bookings").update({ status }).eq("id", id);
+    
+    // Trigger Email to User
+    if (booking?.email) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/notify-user`, {
+          method: "POST",
+          headers: { 
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${session?.access_token}`
+          },
+          body: JSON.stringify({
+            type: "STATUS_UPDATE",
+            email: booking.email,
+            status: status,
+            booking_id: id
+          })
+        });
+      } catch (e) {
+        console.warn("User notification failed.");
+      }
+    }
     fetchData();
   };
 
@@ -439,8 +465,16 @@ export default function AdminPage() {
   const total = bookings.length;
   const pending = bookings.filter(b => b.status === "Pending").length;
   const completed = bookings.filter(b => b.status === "Completed").length;
-  const today = bookings.filter(b => new Date(b.created_at).toDateString() === new Date().toDateString()).length;
-  const filteredBookings = filterStatus === "All" ? bookings : bookings.filter(b => b.status === filterStatus);
+  const todayCount = bookings.filter(b => b.preferred_date === new Date().toISOString().split('T')[0]).length;
+  
+  const filteredBookings = bookings.filter(b => {
+    const matchStatus = filterStatus === "All" || b.status === filterStatus;
+    const matchDate = !filterDate || b.preferred_date === filterDate;
+    const matchSearch = !searchTerm || 
+      b.full_name.toLowerCase().includes(searchTerm.toLowerCase()) || 
+      b.phone_number.includes(searchTerm);
+    return matchStatus && matchDate && matchSearch;
+  });
 
   const statusColors: Record<string, string> = {
     "Pending": "bg-yellow-100 text-yellow-700",
@@ -515,7 +549,7 @@ export default function AdminPage() {
                 { label: "Total Bookings", value: total, icon: Users, color: "from-purple-500 to-[#7B2FBE]", shadow: "shadow-purple-200" },
                 { label: "Pending Tasks", value: pending, icon: AlertCircle, color: "from-amber-400 to-orange-500", shadow: "shadow-orange-100" },
                 { label: "Completed", value: completed, icon: CheckCircle, color: "from-emerald-400 to-green-600", shadow: "shadow-green-100" },
-                { label: "New Today", value: today, icon: Calendar, color: "from-blue-400 to-indigo-600", shadow: "shadow-blue-100" },
+                { label: "Booked Today", value: todayCount, icon: Calendar, color: "from-blue-400 to-indigo-600", shadow: "shadow-blue-100" },
               ].map((stat, i) => (
                 <motion.div 
                   key={i} 
@@ -547,8 +581,26 @@ export default function AdminPage() {
                   <h2 className="text-xl font-black text-gray-900">Recent Bookings</h2>
                   <p className="text-gray-400 text-xs font-bold uppercase tracking-wider mt-1">{filteredBookings.length} records found</p>
                 </div>
-                <div className="flex items-center gap-4">
-                  <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Filter:</span>
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="flex items-center gap-3 bg-gray-50 px-4 py-2 rounded-2xl border border-gray-100">
+                    <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Search:</span>
+                    <input 
+                      type="text" 
+                      placeholder="Name or Phone..." 
+                      value={searchTerm}
+                      onChange={e => setSearchTerm(e.target.value)}
+                      className="bg-transparent border-none outline-none text-xs font-bold text-gray-900 w-32 md:w-48"
+                    />
+                  </div>
+                  <div className="flex items-center gap-3 bg-gray-50 px-4 py-2 rounded-2xl border border-gray-100">
+                    <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Date:</span>
+                    <input 
+                      type="date" 
+                      value={filterDate}
+                      onChange={e => setFilterDate(e.target.value)}
+                      className="bg-transparent border-none outline-none text-xs font-bold text-[#7B2FBE] cursor-pointer"
+                    />
+                  </div>
                   <select
                     value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
                     className="border-2 border-purple-50 rounded-2xl px-5 py-2.5 text-xs font-black text-[#7B2FBE] bg-purple-50/50 focus:outline-none focus:border-[#7B2FBE] focus:ring-4 focus:ring-purple-100/50 cursor-pointer transition-all"
@@ -556,10 +608,10 @@ export default function AdminPage() {
                     <option value="All">All Status</option>
                     <option value="Pending">Pending</option>
                     <option value="Confirmed">Confirmed</option>
-                    <option value="Engineer Assigned">Engineer Assigned</option>
-                    <option value="On The Way">On The Way</option>
-                    <option value="Completed">Completed</option>
-                    <option value="Cancelled">Cancelled</option>
+                    <option value="Engineer Assigned">Assigned</option>
+                    <option value="On The Way">En Route</option>
+                    <option value="Completed">Done</option>
+                    <option value="Cancelled">Void</option>
                   </select>
                 </div>
               </div>
@@ -577,82 +629,117 @@ export default function AdminPage() {
                   </thead>
                   <tbody className="divide-y divide-gray-100">
                     {filteredBookings.map((b) => (
-                      <tr key={b.id} className="hover:bg-purple-50/10 transition-colors group">
-                        <td className="px-8 py-6">
-                          <div className="flex items-center gap-4">
-                            <div className="w-10 h-10 bg-gray-100 rounded-xl flex items-center justify-center font-black text-gray-400 text-xs shadow-inner">
-                              {b.full_name.charAt(0)}
-                            </div>
-                            <div>
-                              <p className="font-black text-gray-900 leading-none mb-1.5">{b.full_name}</p>
-                              <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">{b.phone_number}</p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-8 py-6">
-                          <p className="text-sm font-bold text-gray-700 mb-1">{b.service_needed}</p>
-                          <span className="inline-block px-2 py-0.5 bg-purple-50 text-[#7B2FBE] text-[9px] font-black uppercase tracking-wider rounded-md border border-purple-100">
-                            {b.device_type}
-                          </span>
-                        </td>
-                        <td className="px-8 py-6">
-                          {editingBookingId === b.id ? (
-                            <div className="flex flex-col gap-2">
-                              <input 
-                                type="date" 
-                                value={editDate} 
-                                onChange={e => setEditDate(e.target.value)}
-                                className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-2 text-xs font-bold text-[#7B2FBE] focus:bg-white transition-all outline-none"
-                              />
-                              <select
-                                value={editSlot}
-                                onChange={e => setEditSlot(e.target.value)}
-                                className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-2 text-xs font-bold text-[#7B2FBE] focus:bg-white transition-all outline-none"
-                              >
-                                {TIME_SLOTS.filter(s => s !== "ALL").map(s => (
-                                  <option key={s} value={s}>{s}</option>
-                                ))}
-                              </select>
-                              <div className="flex gap-2">
-                                <button onClick={() => updateBookingDate(b.id)} className="flex-1 bg-gray-900 text-white px-3 py-2 rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-black transition-all">Save</button>
-                                <button onClick={() => setEditingBookingId(null)} className="flex-1 bg-gray-100 text-gray-500 px-3 py-2 rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
+                      <React.Fragment key={b.id}>
+                        <tr className="hover:bg-purple-50/10 transition-colors group cursor-pointer" onClick={() => setExpandedBookingId(expandedBookingId === b.id ? null : b.id)}>
+                          <td className="px-8 py-6">
+                            <div className="flex items-center gap-4">
+                              <div className="w-10 h-10 bg-gray-100 rounded-xl flex items-center justify-center font-black text-gray-400 text-xs shadow-inner">
+                                {b.full_name.charAt(0)}
+                              </div>
+                              <div>
+                                <p className="font-black text-gray-900 leading-none mb-1.5">{b.full_name}</p>
+                                <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">{b.phone_number}</p>
                               </div>
                             </div>
-                          ) : (
-                            <div className="flex flex-col gap-1.5">
-                              <div className="flex items-center gap-2">
-                                <p className="text-sm font-bold text-gray-900">{b.preferred_date}</p>
-                                <button 
-                                  onClick={() => { setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
-                                  className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-[#7B2FBE] transition-all"
+                          </td>
+                          <td className="px-8 py-6">
+                            <p className="text-sm font-bold text-gray-700 mb-1">{b.service_needed}</p>
+                            <div className="flex items-center gap-2">
+                              <span className="inline-block px-2 py-0.5 bg-purple-50 text-[#7B2FBE] text-[9px] font-black uppercase tracking-wider rounded-md border border-purple-100">
+                                {b.device_type}
+                              </span>
+                              {b.pickup_needed && (
+                                <span className="inline-block px-2 py-0.5 bg-blue-50 text-blue-600 text-[9px] font-black uppercase tracking-wider rounded-md border border-blue-100">
+                                  Pickup
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-8 py-6">
+                            {editingBookingId === b.id ? (
+                              <div className="flex flex-col gap-2" onClick={e => e.stopPropagation()}>
+                                <input 
+                                  type="date" 
+                                  value={editDate} 
+                                  onChange={e => setEditDate(e.target.value)}
+                                  className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-2 text-xs font-bold text-[#7B2FBE] focus:bg-white transition-all outline-none"
+                                />
+                                <select
+                                  value={editSlot}
+                                  onChange={e => setEditSlot(e.target.value)}
+                                  className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-2 text-xs font-bold text-[#7B2FBE] focus:bg-white transition-all outline-none"
                                 >
-                                  <Calendar size={12} />
-                                </button>
+                                  {TIME_SLOTS.filter(s => s !== "ALL").map(s => (
+                                    <option key={s} value={s}>{s}</option>
+                                  ))}
+                                </select>
+                                <div className="flex gap-2">
+                                  <button onClick={() => updateBookingDate(b.id)} className="flex-1 bg-gray-900 text-white px-3 py-2 rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-black transition-all">Save</button>
+                                  <button onClick={() => setEditingBookingId(null)} className="flex-1 bg-gray-100 text-gray-500 px-3 py-2 rounded-xl font-black text-[9px] uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
+                                </div>
                               </div>
-                              <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest leading-none">{b.preferred_time_slot}</p>
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-8 py-6">
-                          <select
-                            value={b.status}
-                            onChange={(e) => updateStatus(b.id, e.target.value)}
-                            className={`text-[9px] font-black uppercase tracking-[0.1em] px-4 py-2.5 rounded-2xl border-0 focus:outline-none focus:ring-4 focus:ring-opacity-20 cursor-pointer transition-all ${statusColors[b.status] || "bg-gray-100 text-gray-600"}`}
-                          >
-                            <option value="Pending">Pending</option>
-                            <option value="Confirmed">Confirmed</option>
-                            <option value="Engineer Assigned">Assigned</option>
-                            <option value="On The Way">En Route</option>
-                            <option value="Completed">Done</option>
-                            <option value="Cancelled">Void</option>
-                          </select>
-                        </td>
-                        <td className="px-8 py-6 text-right">
-                          <button onClick={() => deleteBooking(b.id)} className="p-3 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-2xl transition-all active:scale-90 opacity-0 group-hover:opacity-100">
-                            <Trash2 size={16} />
-                          </button>
-                        </td>
-                      </tr>
+                            ) : (
+                              <div className="flex flex-col gap-1.5">
+                                <div className="flex items-center gap-2">
+                                  <p className="text-sm font-bold text-gray-900">{b.preferred_date}</p>
+                                  <button 
+                                    onClick={(e) => { e.stopPropagation(); setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
+                                    className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-[#7B2FBE] transition-all"
+                                  >
+                                    <Calendar size={12} />
+                                  </button>
+                                </div>
+                                <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest leading-none">{b.preferred_time_slot}</p>
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-8 py-6">
+                            <select
+                              value={b.status}
+                              onClick={e => e.stopPropagation()}
+                              onChange={(e) => updateStatus(b.id, e.target.value)}
+                              className={`text-[9px] font-black uppercase tracking-[0.1em] px-4 py-2.5 rounded-2xl border-0 focus:outline-none focus:ring-4 focus:ring-opacity-20 cursor-pointer transition-all ${statusColors[b.status] || "bg-gray-100 text-gray-600"}`}
+                            >
+                              <option value="Pending">Pending</option>
+                              <option value="Confirmed">Confirmed</option>
+                              <option value="Engineer Assigned">Assigned</option>
+                              <option value="On The Way">En Route</option>
+                              <option value="Completed">Done</option>
+                              <option value="Cancelled">Void</option>
+                            </select>
+                          </td>
+                          <td className="px-8 py-6 text-right">
+                            <button onClick={(e) => { e.stopPropagation(); deleteBooking(b.id); }} className="p-3 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-2xl transition-all active:scale-90 opacity-0 group-hover:opacity-100">
+                              <Trash2 size={16} />
+                            </button>
+                          </td>
+                        </tr>
+                        {expandedBookingId === b.id && (
+                          <tr className="bg-gray-50/30">
+                            <td colSpan={5} className="px-12 py-8">
+                              <motion.div 
+                                initial={{ opacity: 0, y: -10 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                className="grid grid-cols-1 md:grid-cols-2 gap-10"
+                              >
+                                <div>
+                                  <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-4">Complaint Description</h4>
+                                  <p className="text-sm font-bold text-gray-700 leading-relaxed bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">
+                                    {b.complaint_description || "No description provided."}
+                                  </p>
+                                </div>
+                                <div>
+                                  <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-4">Customer Address</h4>
+                                  <p className="text-sm font-bold text-gray-700 leading-relaxed bg-white p-5 rounded-2xl border border-gray-100 shadow-sm flex items-start gap-3">
+                                    <MapPin size={16} className="text-[#7B2FBE] shrink-0 mt-0.5" />
+                                    {b.address || "No address provided."}
+                                  </p>
+                                </div>
+                              </motion.div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     ))}
                     {filteredBookings.length === 0 && (
                       <tr>
@@ -660,7 +747,7 @@ export default function AdminPage() {
                           <div className="w-16 h-16 bg-gray-50 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-gray-100 shadow-inner">
                             <Calendar size={24} className="opacity-20" />
                           </div>
-                          <p className="font-black uppercase tracking-widest text-[10px]">Access record empty</p>
+                          <p className="font-black uppercase tracking-widest text-[10px]">No records found for this date/filter</p>
                         </td>
                       </tr>
                     )}

@@ -71,16 +71,55 @@ export default function BookingForm() {
 
   const handleChange = (e: any) => {
     const { name, value, type, checked } = e.target;
+    
+    // 10-digit phone number restriction
+    if (name === "phone_number") {
+      const cleaned = value.replace(/\D/g, "").slice(0, 10);
+      setFormData((prev) => ({ ...prev, [name]: cleaned }));
+      return;
+    }
+
     setFormData((prev) => ({ ...prev, [name]: type === "checkbox" ? checked : value }));
+  };
+
+  const validateForm = () => {
+    if (formData.phone_number.length !== 10) {
+      setErrorMsg("Phone number must be exactly 10 digits.");
+      return false;
+    }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (formData.email && !emailRegex.test(formData.email)) {
+      setErrorMsg("Please enter a valid email address.");
+      return false;
+    }
+    return true;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!validateForm()) return;
+    
     setIsSubmitting(true);
     setErrorMsg("");
     try {
       const { error } = await supabase.from("bookings").insert([formData]);
       if (error) throw error;
+
+      // Trigger Email to Admin
+      try {
+        await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/notify-admin`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "NEW_BOOKING",
+            admin_email: "pcfixmkm@gmail.com",
+            booking_details: formData
+          })
+        });
+      } catch (e) {
+        console.warn("Notification failed, but booking was saved.");
+      }
+
       setSubmitted(true);
     } catch (error: any) {
       setErrorMsg(error.message || "Submission failed. Please try again.");
