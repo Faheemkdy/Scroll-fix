@@ -608,102 +608,144 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              {/* Booking Cards */}
-              <div className="divide-y divide-gray-100">
-                {filteredBookings.map((b) => (
-                  <React.Fragment key={b.id}>
-                    <div className="p-5 hover:bg-gray-50/60 transition-colors group">
-                      {/* Row 1: Name + Status + Actions */}
-                      <div className="flex items-center justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-10 h-10 bg-purple-50 rounded-xl flex items-center justify-center font-black text-[#7B2FBE] text-sm flex-shrink-0">{b.full_name?.charAt(0)}</div>
-                          <div className="min-w-0">
-                            <p className="font-black text-gray-900 text-sm truncate">{b.full_name}</p>
-                            <p className="text-[11px] text-gray-500 font-bold">{b.phone_number}</p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 flex-shrink-0">
-                          <select value={b.status} onChange={(e) => updateStatus(b.id, e.target.value)}
-                            className={`text-[9px] font-black uppercase tracking-[0.1em] px-3 py-2 rounded-xl border-0 focus:outline-none cursor-pointer transition-all ${statusColors[b.status] || "bg-gray-100 text-gray-600"}`}>
-                            <option value="Pending">Pending</option>
-                            <option value="Confirmed">Confirmed</option>
-                            <option value="Engineer Assigned">Assigned</option>
-                            <option value="On The Way">En Route</option>
-                            <option value="Completed">Done</option>
-                            <option value="Cancelled">Void</option>
-                          </select>
-                          <button onClick={() => setExpandedBookingId(expandedBookingId === b.id ? null : b.id)}
-                            className="p-2 text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50 rounded-xl transition-all">
-                            {expandedBookingId === b.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                          </button>
-                          <button onClick={() => deleteBooking(b.id)}
-                            className="p-2 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all opacity-0 group-hover:opacity-100">
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                      {/* Row 2: Service / Device / Schedule */}
-                      <div className="flex flex-wrap gap-3 items-center pl-[52px]">
-                        <span className="text-xs font-black text-gray-700">{b.service_needed}</span>
-                        <span className="px-2 py-0.5 bg-purple-50 text-[#7B2FBE] text-[9px] font-black uppercase tracking-wider rounded-md border border-purple-100">{b.device_type}</span>
-                        {editingBookingId === b.id ? (
-                          <div className="flex flex-wrap gap-2 items-center">
-                            <input type="date" value={editDate} onChange={e => setEditDate(e.target.value)}
-                              className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-1.5 text-xs font-bold text-[#7B2FBE] outline-none" />
-                            <select value={editSlot} onChange={e => setEditSlot(e.target.value)}
-                              className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-1.5 text-xs font-bold text-[#7B2FBE] outline-none">
-                              {TIME_SLOTS.filter(s => s !== "ALL").map(s => (<option key={s} value={s}>{s}</option>))}
-                            </select>
-                            <button onClick={() => updateBookingDate(b.id)} className="bg-gray-900 text-white px-3 py-1.5 rounded-lg font-black text-[9px] uppercase tracking-widest hover:bg-black transition-all">Save</button>
-                            <button onClick={() => setEditingBookingId(null)} className="bg-gray-100 text-gray-500 px-3 py-1.5 rounded-lg font-black text-[9px] uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-gray-600">{b.preferred_date}</span>
-                            <span className="text-[10px] text-gray-400 font-bold">{b.preferred_time_slot}</span>
-                            <button onClick={() => { setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
-                              className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-[#7B2FBE] transition-all">
-                              <Calendar size={11} />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    {/* Expanded Details */}
-                    {expandedBookingId === b.id && (
-                      <div className="bg-slate-50 border-t border-gray-100 px-5 py-4">
-                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                          <div className="bg-white rounded-2xl p-3 border border-gray-100 shadow-sm">
-                            <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5">📧 Email</p>
-                            <p className="text-[11px] font-bold text-gray-800 break-all">{b.email || "Not provided"}</p>
-                          </div>
-                          <div className="bg-white rounded-2xl p-3 border border-gray-100 shadow-sm">
-                            <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5">📍 Address</p>
-                            <p className="text-[11px] font-bold text-gray-800 leading-relaxed">{b.address || "Not provided"}</p>
-                          </div>
-                          <div className="bg-white rounded-2xl p-3 border border-gray-100 shadow-sm">
-                            <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5">🔧 Issue</p>
-                            <p className="text-[11px] font-bold text-gray-800 leading-relaxed">{b.complaint_description || "—"}</p>
-                          </div>
-                          <div className="bg-white rounded-2xl p-3 border border-gray-100 shadow-sm">
-                            <p className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5">🚚 Pickup</p>
-                            <div className={`inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wide ${b.pickup_needed ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'bg-gray-100 text-gray-500'}`}>
-                              {b.pickup_needed ? 'Pickup Requested' : 'Walk-in'}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50/50 border-b border-gray-100">
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Customer</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Service & Device</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Schedule</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Status</th>
+                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em] text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredBookings.map((b) => (
+                      <React.Fragment key={b.id}>
+                        <tr className="hover:bg-purple-50/10 transition-colors group">
+                          <td className="px-8 py-6">
+                            <div className="flex items-center gap-4 min-w-[200px]">
+                              <div className="w-10 h-10 bg-purple-50 rounded-xl flex items-center justify-center font-black text-[#7B2FBE] text-sm flex-shrink-0">
+                                {b.full_name?.charAt(0)}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-black text-gray-900 text-sm truncate">{b.full_name}</p>
+                                <p className="text-[11px] text-gray-500 font-bold">{b.phone_number}</p>
+                              </div>
                             </div>
+                          </td>
+                          <td className="px-8 py-6">
+                            <div className="min-w-[180px]">
+                              <p className="text-sm font-bold text-gray-700 mb-1">{b.service_needed}</p>
+                              <span className="inline-block px-2 py-0.5 bg-purple-50 text-[#7B2FBE] text-[9px] font-black uppercase tracking-wider rounded-md border border-purple-100">
+                                {b.device_type}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-8 py-6">
+                            <div className="min-w-[150px]">
+                              {editingBookingId === b.id ? (
+                                <div className="flex flex-col gap-2">
+                                  <input type="date" value={editDate} onChange={e => setEditDate(e.target.value)}
+                                    className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-1.5 text-xs font-bold text-[#7B2FBE] outline-none" />
+                                  <select value={editSlot} onChange={e => setEditSlot(e.target.value)}
+                                    className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-1.5 text-xs font-bold text-[#7B2FBE] outline-none">
+                                    {TIME_SLOTS.filter(s => s !== "ALL").map(s => (<option key={s} value={s}>{s}</option>))}
+                                  </select>
+                                  <div className="flex gap-1">
+                                    <button onClick={() => updateBookingDate(b.id)} className="flex-1 bg-gray-900 text-white px-2 py-1 rounded-lg font-black text-[9px] uppercase tracking-widest hover:bg-black transition-all">Save</button>
+                                    <button onClick={() => setEditingBookingId(null)} className="flex-1 bg-gray-100 text-gray-500 px-2 py-1 rounded-lg font-black text-[9px] uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2">
+                                  <div>
+                                    <p className="text-sm font-bold text-gray-600">{b.preferred_date}</p>
+                                    <p className="text-[10px] text-gray-400 font-bold">{b.preferred_time_slot}</p>
+                                  </div>
+                                  <button onClick={() => { setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
+                                    className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-[#7B2FBE] transition-all">
+                                    <Calendar size={12} />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-8 py-6">
+                            <select value={b.status} onChange={(e) => updateStatus(b.id, e.target.value)}
+                              className={`text-[9px] font-black uppercase tracking-[0.1em] px-3 py-2.5 rounded-2xl border-0 focus:outline-none cursor-pointer transition-all ${statusColors[b.status] || "bg-gray-100 text-gray-600"}`}>
+                              <option value="Pending">Pending</option>
+                              <option value="Confirmed">Confirmed</option>
+                              <option value="Engineer Assigned">Assigned</option>
+                              <option value="On The Way">En Route</option>
+                              <option value="Completed">Done</option>
+                              <option value="Cancelled">Void</option>
+                            </select>
+                          </td>
+                          <td className="px-8 py-6 text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <button onClick={() => setExpandedBookingId(expandedBookingId === b.id ? null : b.id)}
+                                className={`p-2.5 rounded-xl transition-all active:scale-95 ${expandedBookingId === b.id ? 'bg-[#7B2FBE] text-white' : 'text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50'}`}>
+                                {expandedBookingId === b.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                              </button>
+                              <button onClick={() => deleteBooking(b.id)} className="p-2.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-95 opacity-0 group-hover:opacity-100">
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                        {expandedBookingId === b.id && (
+                          <tr className="bg-gray-50/50">
+                            <td colSpan={5} className="px-8 py-8 border-t border-gray-100">
+                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
+                                  <div className="flex items-center gap-3 mb-3">
+                                    <div className="w-8 h-8 bg-blue-50 rounded-lg flex items-center justify-center"><Mail size={14} className="text-blue-500" /></div>
+                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Email Address</h4>
+                                  </div>
+                                  <p className="text-xs font-bold text-gray-900 break-all">{b.email || "Not provided"}</p>
+                                </div>
+                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
+                                  <div className="flex items-center gap-3 mb-3">
+                                    <div className="w-8 h-8 bg-amber-50 rounded-lg flex items-center justify-center"><MapPin size={14} className="text-amber-500" /></div>
+                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Service Location</h4>
+                                  </div>
+                                  <p className="text-xs font-bold text-gray-900 leading-relaxed">{b.address || "Not provided"}</p>
+                                </div>
+                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
+                                  <div className="flex items-center gap-3 mb-3">
+                                    <div className="w-8 h-8 bg-purple-50 rounded-lg flex items-center justify-center"><AlertCircle size={14} className="text-[#7B2FBE]" /></div>
+                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Issue Description</h4>
+                                  </div>
+                                  <p className="text-xs font-bold text-gray-900 leading-relaxed">{b.complaint_description || "No details provided"}</p>
+                                </div>
+                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
+                                  <div className="flex items-center gap-3 mb-3">
+                                    <div className="w-8 h-8 bg-indigo-50 rounded-lg flex items-center justify-center"><Clock size={14} className="text-indigo-500" /></div>
+                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Logistics Status</h4>
+                                  </div>
+                                  <div className={`inline-flex items-center px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide ${b.pickup_needed ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'bg-gray-100 text-gray-500'}`}>
+                                    {b.pickup_needed ? '🚚 Pickup Requested' : 'Store Walk-in'}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    ))}
+                    {filteredBookings.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-24 text-center">
+                          <div className="w-16 h-16 bg-gray-50 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-gray-100 shadow-inner">
+                            <Calendar size={24} className="opacity-20 text-[#7B2FBE]" />
                           </div>
-                        </div>
-                      </div>
+                          <p className="font-black uppercase tracking-widest text-[10px] text-gray-400">No matching records found</p>
+                        </td>
+                      </tr>
                     )}
-                  </React.Fragment>
-                ))}
-                {filteredBookings.length === 0 && (
-                  <div className="text-center py-20 text-gray-400">
-                    <div className="w-16 h-16 bg-gray-50 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-gray-100 shadow-inner">
-                      <Calendar size={24} className="opacity-20" />
-                    </div>
-                    <p className="font-black uppercase tracking-widest text-[10px]">No bookings found</p>
-                  </div>
-                )}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>
