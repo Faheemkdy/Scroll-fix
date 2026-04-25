@@ -185,7 +185,7 @@ export default function BookingForm() {
                     suppressHydrationWarning
                   />
                 </FormField>
-                <FormField label="Phone Number" icon={<Phone size={14} />}>
+                <FormField label="Enter your Number" icon={<Phone size={14} />}>
                   <input
                     required type="tel" name="phone_number"
                     value={formData.phone_number} onChange={handleChange}
@@ -193,7 +193,7 @@ export default function BookingForm() {
                     suppressHydrationWarning
                   />
                 </FormField>
-                <FormField label="Email Address" icon={<Mail size={14} />}>
+                <FormField label="Enter your Email" icon={<Mail size={14} />}>
                   <input
                     required type="email" name="email"
                     value={formData.email} onChange={handleChange}
