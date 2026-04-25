@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { supabase } from "@/lib/supabase";
-import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff, Search, ChevronDown, ChevronUp, Mail, MapPin, X } from "lucide-react";
+import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff, Search, ChevronDown, ChevronUp, Mail, MapPin, X, Edit2, Check } from "lucide-react";
 
 export default function AdminPage() {
   const [session, setSession] = useState<any>(null);
@@ -48,6 +48,10 @@ export default function AdminPage() {
   const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
   const [editDate, setEditDate] = useState("");
   const [editSlot, setEditSlot] = useState("");
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [editBlockDate, setEditBlockDate] = useState("");
+  const [editBlockSlot, setEditBlockSlot] = useState("");
+  const [editBlockReason, setEditBlockReason] = useState("");
 
   const TIME_SLOTS = ["ALL", "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"];
 
@@ -167,7 +171,19 @@ export default function AdminPage() {
   };
 
   const deleteBlock = async (id: string) => {
-    await supabase.from("time_blocks").delete().eq("id", id);
+    if (confirm("Are you sure you want to remove this restriction?")) {
+      await supabase.from("time_blocks").delete().eq("id", id);
+      fetchData();
+    }
+  };
+
+  const updateBlock = async (id: string) => {
+    await supabase.from("time_blocks").update({
+      blocked_date: editBlockDate,
+      blocked_time_slot: editBlockSlot,
+      reason: editBlockReason
+    }).eq("id", id);
+    setEditingBlockId(null);
     fetchData();
   };
 
@@ -812,16 +828,64 @@ export default function AdminPage() {
                   )}
                   {timeBlocks.map(tb => (
                     <div key={tb.id} className="flex justify-between items-center bg-white border border-gray-100 p-5 rounded-2xl group hover:border-red-100 hover:shadow-lg hover:shadow-red-50 transition-all">
-                      <div>
-                        <p className="text-sm font-black text-gray-900 mb-1">{tb.blocked_date}</p>
-                        <div className="flex items-center gap-3">
-                          <span className="text-[9px] text-red-500 font-black uppercase tracking-wider bg-red-50 px-2 py-0.5 rounded-md">{tb.blocked_time_slot}</span>
-                          <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider">· {tb.reason}</span>
+                      {editingBlockId === tb.id ? (
+                        <div className="w-full space-y-4">
+                          <div className="grid grid-cols-2 gap-4">
+                            <input
+                              type="date"
+                              value={editBlockDate}
+                              onChange={e => setEditBlockDate(e.target.value)}
+                              className="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE]"
+                            />
+                            <select
+                              value={editBlockSlot}
+                              onChange={e => setEditBlockSlot(e.target.value)}
+                              className="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE]"
+                            >
+                              {TIME_SLOTS.map(slot => (
+                                <option key={slot} value={slot}>{slot === "ALL" ? "Full Day (ALL)" : slot}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            value={editBlockReason}
+                            onChange={e => setEditBlockReason(e.target.value)}
+                            className="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE]"
+                            placeholder="Reason for closure"
+                          />
+                          <div className="flex gap-2">
+                            <button onClick={() => updateBlock(tb.id)} className="flex-1 py-2 bg-gray-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all">Save Changes</button>
+                            <button onClick={() => setEditingBlockId(null)} className="flex-1 py-2 bg-gray-100 text-gray-500 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
+                          </div>
                         </div>
-                      </div>
-                      <button onClick={() => deleteBlock(tb.id)} className="p-2.5 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-90 opacity-0 group-hover:opacity-100">
-                        <Trash2 size={16} />
-                      </button>
+                      ) : (
+                        <>
+                          <div>
+                            <p className="text-sm font-black text-gray-900 mb-1">{tb.blocked_date}</p>
+                            <div className="flex items-center gap-3">
+                              <span className="text-[9px] text-red-500 font-black uppercase tracking-wider bg-red-50 px-2 py-0.5 rounded-md">{tb.blocked_time_slot}</span>
+                              <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider">· {tb.reason}</span>
+                            </div>
+                          </div>
+                          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-all">
+                            <button 
+                              onClick={() => {
+                                setEditingBlockId(tb.id);
+                                setEditBlockDate(tb.blocked_date);
+                                setEditBlockSlot(tb.blocked_time_slot);
+                                setEditBlockReason(tb.reason);
+                              }}
+                              className="p-2.5 text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50 rounded-xl transition-all active:scale-90"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                            <button onClick={() => deleteBlock(tb.id)} className="p-2.5 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-90">
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
                   ))}
                 </div>
