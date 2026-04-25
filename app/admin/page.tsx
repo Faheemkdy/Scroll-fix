@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { supabase } from "@/lib/supabase";
-import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff, Search, ChevronDown, ChevronUp, Mail, MapPin } from "lucide-react";
+import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff, Search, ChevronDown, ChevronUp, Mail, MapPin, X } from "lucide-react";
 
 export default function AdminPage() {
   const [session, setSession] = useState<any>(null);
@@ -584,14 +584,17 @@ export default function AdminPage() {
                     <input type="text" placeholder="Search name or phone..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
                       className="w-full pl-9 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all" />
                   </div>
-                  <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
-                    className="px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE] transition-all" />
-                  {filterDate && (
-                    <button onClick={() => setFilterDate("")}
-                      className="px-4 py-2.5 bg-red-50 border border-red-200 text-red-500 text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-red-100 transition-all">
-                      ✕ Clear Date
-                    </button>
-                  )}
+                  <div className="relative">
+                    <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
+                      className="pl-3 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE] transition-all" />
+                    {filterDate && (
+                      <button onClick={() => setFilterDate("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500 transition-colors p-1"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
                   <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
                     className="px-4 py-2.5 bg-purple-50 border border-purple-100 rounded-xl text-xs font-black text-[#7B2FBE] focus:outline-none cursor-pointer transition-all">
                     <option value="All">All Status</option>
