@@ -28,18 +28,28 @@ export default function BookingForm() {
     phone_number: "",
     email: "",
     device_type: "Computer",
+    other_device: "",
     service_needed: services[0].title,
+    other_service: "",
     complaint_description: "",
     preferred_date: "",
     preferred_time_slot: "",
     address: "",
     pickup_needed: false,
+    website_url: "", // Honeypot field (hidden)
   });
+
+  const [startTime, setStartTime] = useState(0);
+
+  useEffect(() => {
+    setStartTime(Date.now());
+  }, []);
 
   const [availableSlots, setAvailableSlots] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [blockReason, setBlockReason] = useState("");
 
   useEffect(() => {
     if (formData.preferred_date) {
@@ -53,13 +63,24 @@ export default function BookingForm() {
     const date = new Date(dateStr);
     if (date.getDay() === 0) { setAvailableSlots([]); return; }
     try {
-      const { data: blocks } = await supabase.from("time_blocks").select("blocked_time_slot").eq("blocked_date", dateStr);
-      if (blocks?.some((b: any) => b.blocked_time_slot === "ALL")) { setAvailableSlots([]); return; }
+      setBlockReason("");
+      const { data: blocks } = await supabase.from("time_blocks").select("blocked_time_slot, reason").eq("blocked_date", dateStr);
+      
+      if (blocks?.some((b: any) => b.blocked_time_slot === "ALL")) { 
+        setAvailableSlots([]); 
+        setBlockReason(blocks.find((b: any) => b.blocked_time_slot === "ALL")?.reason || "Fully booked or unavailable");
+        return; 
+      }
+      
       const { data: bookings } = await supabase.from("bookings").select("preferred_time_slot").eq("preferred_date", dateStr);
       const bookedSlots = bookings?.map((b: any) => b.preferred_time_slot) || [];
       const adminBlocked = blocks?.map((b: any) => b.blocked_time_slot) || [];
       const unavailable = new Set([...bookedSlots, ...adminBlocked]);
       setAvailableSlots(TIME_SLOTS.filter((slot) => !unavailable.has(slot)));
+
+      if (adminBlocked.length > 0) {
+        setBlockReason("Some slots are restricted for maintenance/other reasons.");
+      }
     } catch (err) { console.error(err); }
   };
 
@@ -79,6 +100,21 @@ export default function BookingForm() {
     setIsSubmitting(true);
     setErrorMsg("");
 
+    // 1. Honeypot check
+    if (formData.website_url) {
+      console.warn("Honeypot triggered");
+      setIsSubmitting(false);
+      return;
+    }
+
+    // 2. Submission timing check (Bots submit instantly)
+    const timeTaken = (Date.now() - startTime) / 1000;
+    if (timeTaken < 3) {
+      setErrorMsg("Submission too fast. Please wait a moment.");
+      setIsSubmitting(false);
+      return;
+    }
+
     // Validations
     const phoneRegex = /^\d{10}$/;
     if (!phoneRegex.test(formData.phone_number.replace(/\D/g, ''))) {
@@ -95,7 +131,21 @@ export default function BookingForm() {
     }
 
     try {
-      const { error } = await supabase.from("bookings").insert([formData]);
+      // Clean up data for database insertion
+      const submissionData = { ...formData };
+      
+      // Merge "Other" fields if selected
+      if (submissionData.device_type === "Other") {
+        submissionData.device_type = submissionData.other_device || "Other";
+      }
+      if (submissionData.service_needed === "Other") {
+        submissionData.service_needed = submissionData.other_service || "Other";
+      }
+
+      // Remove internal state fields that don't exist in DB
+      const { other_device, other_service, website_url, ...finalData } = submissionData as any;
+
+      const { error } = await supabase.from("bookings").insert([finalData]);
       if (error) throw error;
 
       // Trigger Email Notifications via Next.js API Route
@@ -104,7 +154,7 @@ export default function BookingForm() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'NEW_BOOKING',
-          booking: formData
+          booking: finalData
         })
       }).catch(err => console.error("Failed to trigger emails:", err));
 
@@ -223,9 +273,9 @@ export default function BookingForm() {
                 </FormField>
                 <FormField label="Enter your Email" icon={<Mail size={14} />}>
                   <input
-                    required type="email" name="email"
+                    type="email" name="email"
                     value={formData.email} onChange={handleChange}
-                    className={inputBase} placeholder="you@email.com"
+                    className={inputBase} placeholder="you@email.com (Optional)"
                     suppressHydrationWarning
                   />
                 </FormField>
@@ -248,6 +298,15 @@ export default function BookingForm() {
                       <option key={d.value} value={d.value}>{d.label}</option>
                     ))}
                   </select>
+                  {formData.device_type === "Other" && (
+                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="mt-3">
+                      <input
+                        required type="text" name="other_device"
+                        value={formData.other_device} onChange={handleChange}
+                        className={inputBase} placeholder="Enter your device type"
+                      />
+                    </motion.div>
+                  )}
                 </FormField>
                 <FormField label="Service Required" icon={<FileText size={14} />}>
                   <select
@@ -258,14 +317,24 @@ export default function BookingForm() {
                     {services.map((s) => (
                       <option key={s.title} value={s.title}>{s.title}</option>
                     ))}
+                    <option value="Other">Other Service</option>
                   </select>
+                  {formData.service_needed === "Other" && (
+                    <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="mt-3">
+                      <input
+                        required type="text" name="other_service"
+                        value={formData.other_service} onChange={handleChange}
+                        className={inputBase} placeholder="Enter service needed"
+                      />
+                    </motion.div>
+                  )}
                 </FormField>
               </div>
               <FormField label="Describe the Issue" icon={<FileText size={14} />}>
                 <textarea
-                  required rows={3} name="complaint_description"
+                  rows={3} name="complaint_description"
                   value={formData.complaint_description} onChange={handleChange}
-                  className={inputBase} placeholder="Please describe the problem in detail..."
+                  className={inputBase} placeholder="Please describe the problem in detail... (Optional)"
                   suppressHydrationWarning
                 />
                 <p className="text-[10px] text-gray-400 mt-3 italic font-medium">Example: Laptop screen flicker, virus issue, etc.</p>
@@ -306,7 +375,13 @@ export default function BookingForm() {
                       <option key={slot} value={slot}>{slot}</option>
                     ))}
                   </select>
-                  {formData.preferred_date && availableSlots.length === 0 && (
+                  {blockReason && (
+                    <p className="text-[#7B2FBE] text-[10px] font-bold mt-3 tracking-widest uppercase flex items-center gap-2">
+                      <span className="w-1 h-1 bg-[#7B2FBE] rounded-full animate-pulse" />
+                      Note: {blockReason}
+                    </p>
+                  )}
+                  {formData.preferred_date && availableSlots.length === 0 && !blockReason && (
                     <p className="text-red-400 text-[10px] font-bold mt-3 tracking-widest uppercase">
                       Unavailable — choose another date
                     </p>
@@ -315,9 +390,9 @@ export default function BookingForm() {
               </div>
               <FormField label="Full Address" icon={<MapPin size={14} />}>
                 <textarea
-                  required rows={2} name="address"
+                  rows={2} name="address"
                   value={formData.address} onChange={handleChange}
-                  className={inputBase} placeholder="House no, Street, City, Pincode..."
+                  className={inputBase} placeholder="House no, Street, City, Pincode... (Optional)"
                 />
               </FormField>
             </div>
@@ -345,6 +420,18 @@ export default function BookingForm() {
             >
               {isSubmitting ? "Submitting..." : "Confirm Booking"}
             </button>
+
+            {/* Honeypot field - hidden from users */}
+            <div style={{ display: 'none' }} aria-hidden="true">
+              <input 
+                type="text" 
+                name="website_url" 
+                tabIndex={-1} 
+                autoComplete="off" 
+                value={formData.website_url} 
+                onChange={handleChange} 
+              />
+            </div>
           </motion.form>
         )}
       </div>

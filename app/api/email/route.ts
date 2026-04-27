@@ -7,7 +7,22 @@ const resend = new Resend(process.env.RESEND_API_KEY || 're_mock_key_for_local_d
 
 export async function POST(req: Request) {
   try {
+    // 1. Basic Security: Check Origin/Referer
+    const origin = req.headers.get('origin');
+    const host = req.headers.get('host');
+    
+    // In production, you'd want to be more strict here
+    // For now, let's just ensure it's not a direct curl request without headers
+    if (!origin && !host?.includes('localhost') && !host?.includes('127.0.0.1')) {
+       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
     const { action, booking, status } = await req.json();
+
+    // 2. Validate essential fields to prevent malformed data injection
+    if (!action || !booking) {
+      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
 
     if (!process.env.RESEND_API_KEY) {
       console.warn("RESEND_API_KEY is missing. Email skipped.");

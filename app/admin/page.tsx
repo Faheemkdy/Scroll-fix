@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { supabase } from "@/lib/supabase";
-import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff, Search, ChevronDown, ChevronUp, Mail, MapPin, X, Edit2, Check } from "lucide-react";
+import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff, Search, ChevronDown, ChevronUp, Mail, MapPin, X, Edit2, Check, MessageSquare } from "lucide-react";
 
 export default function AdminPage() {
   const [session, setSession] = useState<any>(null);
@@ -32,7 +32,7 @@ export default function AdminPage() {
   const [expandedBookingId, setExpandedBookingId] = useState<string | null>(null);
   
   const [blockDate, setBlockDate] = useState("");
-  const [blockSlot, setBlockSlot] = useState("");
+  const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
   const [blockReason, setBlockReason] = useState("");
 
   // Add Admin states
@@ -48,7 +48,7 @@ export default function AdminPage() {
   const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
   const [editDate, setEditDate] = useState("");
   const [editSlot, setEditSlot] = useState("");
-  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [editingBlockDate, setEditingBlockDate] = useState<string | null>(null);
   const [editBlockDate, setEditBlockDate] = useState("");
   const [editBlockSlot, setEditBlockSlot] = useState("");
   const [editBlockReason, setEditBlockReason] = useState("");
@@ -78,8 +78,13 @@ export default function AdminPage() {
 
   const fetchData = async () => {
     // Basic data fetch for all admins
+    const today = new Date().toISOString().split('T')[0];
     const { data: bData } = await supabase.from("bookings").select("*").order("created_at", { ascending: false });
-    const { data: tData } = await supabase.from("time_blocks").select("*").order("blocked_date", { ascending: false });
+    const { data: tData } = await supabase.from("time_blocks")
+      .select("*")
+      .gte("blocked_date", today) // Only show today and future blocks
+      .order("blocked_date", { ascending: true });
+    
     setBookings(bData || []);
     setTimeBlocks(tData || []);
 
@@ -139,6 +144,38 @@ export default function AdminPage() {
     fetchData();
   };
 
+  const handleWhatsApp = (booking: any) => {
+    const phone = booking.phone_number.replace(/\D/g, '');
+    const name = booking.full_name;
+    const service = booking.service_needed;
+    const status = booking.status;
+    const date = booking.preferred_date;
+    const time = booking.preferred_time_slot;
+    const token = booking.feedback_token;
+    
+    // Use the current window location to build the review URL
+    const reviewUrl = `${window.location.origin}/review/${token}`;
+
+    let message = `Hi ${name}, this is PCFIX IT Solutions regarding your booking for ${service}. `;
+
+    if (status === 'Pending') {
+      message += "We have received your request and will contact you shortly to confirm.";
+    } else if (status === 'Confirmed') {
+      message += `Your booking is confirmed for ${date} at ${time}.`;
+    } else if (status === 'Engineer Assigned') {
+      message += "Our engineer has been assigned and will be arriving as scheduled.";
+    } else if (status === 'On The Way') {
+      message += "Our technician is currently on the way to your location.";
+    } else if (status === 'Completed') {
+      message += `Your service is successfully completed! We would love to hear your feedback. Please rate us here: ${reviewUrl}`;
+    } else if (status === 'Cancelled') {
+      message += "Your booking has been cancelled. If you have any questions, feel free to contact us.";
+    }
+
+    const whatsappUrl = `https://wa.me/91${phone}?text=${encodeURIComponent(message)}`;
+    window.open(whatsappUrl, '_blank');
+  };
+
   const updateBookingDate = async (id: string) => {
     if (!editDate) return;
     await supabase.from("bookings").update({ 
@@ -158,21 +195,55 @@ export default function AdminPage() {
 
   const handleAddBlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    const { error } = await supabase.from("time_blocks").insert([{
-      blocked_date: blockDate,
-      blocked_time_slot: blockSlot,
-      reason: blockReason || "Admin Blocked"
-    }]);
-    if (error) alert(error.message);
-    else {
-      setBlockDate(""); setBlockSlot(""); setBlockReason("");
-      fetchData();
+    if (selectedSlots.length === 0) {
+      alert("Please select at least one slot.");
+      return;
+    }
+
+    if (editingBlockDate) {
+      // 1. Remove ALL old blocks for that date
+      await supabase.from("time_blocks").delete().eq("blocked_date", editingBlockDate);
+      
+      // 2. Insert all new selected slots
+      const blocksToInsert = selectedSlots.map(slot => ({
+        blocked_date: blockDate,
+        blocked_time_slot: slot,
+        reason: blockReason || "Admin Blocked"
+      }));
+
+      const { error } = await supabase.from("time_blocks").insert(blocksToInsert);
+
+      if (error) alert(error.message);
+      else {
+        setEditingBlockDate(null);
+        setBlockDate(""); 
+        setSelectedSlots([]); 
+        setBlockReason("");
+        fetchData();
+      }
+    } else {
+      // Insert new blocks
+      const blocksToInsert = selectedSlots.map(slot => ({
+        blocked_date: blockDate,
+        blocked_time_slot: slot,
+        reason: blockReason || "Admin Blocked"
+      }));
+
+      const { error } = await supabase.from("time_blocks").insert(blocksToInsert);
+      
+      if (error) alert(error.message);
+      else {
+        setBlockDate(""); 
+        setSelectedSlots([]); 
+        setBlockReason("");
+        fetchData();
+      }
     }
   };
 
-  const deleteBlock = async (id: string) => {
-    if (confirm("Are you sure you want to remove this restriction?")) {
-      await supabase.from("time_blocks").delete().eq("id", id);
+  const deleteBlock = async (date: string) => {
+    if (confirm("Are you sure you want to remove all restrictions for this date?")) {
+      await supabase.from("time_blocks").delete().eq("blocked_date", date);
       fetchData();
     }
   };
@@ -183,7 +254,7 @@ export default function AdminPage() {
       blocked_time_slot: editBlockSlot,
       reason: editBlockReason
     }).eq("id", id);
-    setEditingBlockId(null);
+    setEditingBlockDate(null);
     fetchData();
   };
 
@@ -693,9 +764,9 @@ export default function AdminPage() {
                               <option value="Pending">Pending</option>
                               <option value="Confirmed">Confirmed</option>
                               <option value="Engineer Assigned">Assigned</option>
-                              <option value="On The Way">En Route</option>
+                              <option value="On The Way">On The Way</option>
                               <option value="Completed">Done</option>
-                              <option value="Cancelled">Void</option>
+                              <option value="Cancelled">Cancelled</option>
                             </select>
                           </td>
                           <td className="px-8 py-6 text-right">
@@ -704,7 +775,12 @@ export default function AdminPage() {
                                 className={`p-2.5 rounded-xl transition-all active:scale-95 ${expandedBookingId === b.id ? 'bg-[#7B2FBE] text-white' : 'text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50'}`}>
                                 {expandedBookingId === b.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                               </button>
-                              <button onClick={() => deleteBooking(b.id)} className="p-2.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-95 opacity-0 group-hover:opacity-100">
+                              <button onClick={() => handleWhatsApp(b)} className="p-2.5 text-gray-400 hover:text-green-500 hover:bg-green-50 rounded-xl transition-all active:scale-95">
+                                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                                  <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.414 0 .004 5.412 0 12.046c0 2.121.54 4.191 1.566 6.06L0 24l6.104-1.602a11.834 11.834 0 005.937 1.598h.005c6.635 0 12.045-5.411 12.049-12.047a11.82 11.82 0 00-3.483-8.43z"/>
+                                </svg>
+                              </button>
+                              <button onClick={() => deleteBooking(b.id)} className="p-2.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-95">
                                 <Trash2 size={16} />
                               </button>
                             </div>
@@ -790,16 +866,33 @@ export default function AdminPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Time Window</label>
-                    <select
-                      value={blockSlot} onChange={e => setBlockSlot(e.target.value)}
-                      className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-6 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all cursor-pointer"
-                    >
-                      <option value="">Select Slot</option>
+                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Time Windows (Select Multiple)</label>
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 bg-gray-50/50 p-6 rounded-2xl border border-gray-100">
                       {TIME_SLOTS.map(slot => (
-                        <option key={slot} value={slot}>{slot === "ALL" ? "Full Day (ALL)" : slot}</option>
+                        <label key={slot} className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${selectedSlots.includes("ALL") && slot !== "ALL" ? 'opacity-50 cursor-not-allowed bg-gray-50 border-gray-100' : 'cursor-pointer'} ${selectedSlots.includes(slot) ? 'bg-purple-50 border-purple-200 text-[#7B2FBE]' : 'bg-white border-gray-100 text-gray-500 hover:border-purple-100'}`}>
+                          <input
+                            type="checkbox"
+                            className="hidden"
+                            checked={selectedSlots.includes(slot)}
+                            disabled={selectedSlots.includes("ALL") && slot !== "ALL"}
+                            onChange={(e) => {
+                              if (slot === "ALL") {
+                                setSelectedSlots(e.target.checked ? ["ALL"] : []);
+                              } else {
+                                let newSlots = e.target.checked 
+                                  ? [...selectedSlots.filter(s => s !== "ALL"), slot]
+                                  : selectedSlots.filter(s => s !== slot);
+                                setSelectedSlots(newSlots);
+                              }
+                            }}
+                          />
+                          <div className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${selectedSlots.includes(slot) ? 'bg-[#7B2FBE] border-[#7B2FBE]' : 'border-gray-300'}`}>
+                            {selectedSlots.includes(slot) && <Check size={10} className="text-white" />}
+                          </div>
+                          <span className="text-[10px] font-black uppercase tracking-wider">{slot === "ALL" ? "Full Day" : slot}</span>
+                        </label>
                       ))}
-                    </select>
+                    </div>
                   </div>
                   <div>
                     <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Reason for Closure</label>
@@ -810,9 +903,25 @@ export default function AdminPage() {
                     />
                   </div>
                 </div>
-                <button type="submit" className="w-full py-4.5 bg-gray-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-black transition-all hover:shadow-2xl active:scale-[0.98] mt-4">
-                  Apply Restriction
-                </button>
+                <div className="flex gap-4">
+                  <button type="submit" className={`flex-1 py-4.5 font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] transition-all hover:shadow-2xl active:scale-[0.98] mt-4 ${editingBlockDate ? 'bg-purple-600 text-white' : 'bg-gray-900 text-white'}`}>
+                    {editingBlockDate ? 'Update Restriction' : 'Apply Restriction'}
+                  </button>
+                  {editingBlockDate && (
+                    <button 
+                      type="button" 
+                      onClick={() => {
+                        setEditingBlockDate(null);
+                        setBlockDate("");
+                        setSelectedSlots([]);
+                        setBlockReason("");
+                      }}
+                      className="flex-1 py-4.5 bg-gray-100 text-gray-500 font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-gray-200 transition-all mt-4"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
               </form>
 
               {/* Active Blocks */}
@@ -826,66 +935,45 @@ export default function AdminPage() {
                       <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">No active blocks</p>
                     </div>
                   )}
-                  {timeBlocks.map(tb => (
-                    <div key={tb.id} className="flex justify-between items-center bg-white border border-gray-100 p-5 rounded-2xl group hover:border-red-100 hover:shadow-lg hover:shadow-red-50 transition-all">
-                      {editingBlockId === tb.id ? (
-                        <div className="w-full space-y-4">
-                          <div className="grid grid-cols-2 gap-4">
-                            <input
-                              type="date"
-                              value={editBlockDate}
-                              onChange={e => setEditBlockDate(e.target.value)}
-                              className="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE]"
-                            />
-                            <select
-                              value={editBlockSlot}
-                              onChange={e => setEditBlockSlot(e.target.value)}
-                              className="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE]"
-                            >
-                              {TIME_SLOTS.map(slot => (
-                                <option key={slot} value={slot}>{slot === "ALL" ? "Full Day (ALL)" : slot}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <input
-                            type="text"
-                            value={editBlockReason}
-                            onChange={e => setEditBlockReason(e.target.value)}
-                            className="w-full bg-gray-50 border border-gray-100 rounded-xl px-4 py-2 text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE]"
-                            placeholder="Reason for closure"
-                          />
-                          <div className="flex gap-2">
-                            <button onClick={() => updateBlock(tb.id)} className="flex-1 py-2 bg-gray-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-black transition-all">Save Changes</button>
-                            <button onClick={() => setEditingBlockId(null)} className="flex-1 py-2 bg-gray-100 text-gray-500 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
-                          </div>
+                  {Object.values(timeBlocks.reduce((acc: any, block: any) => {
+                    if (!acc[block.blocked_date]) {
+                      acc[block.blocked_date] = {
+                        date: block.blocked_date,
+                        slots: [],
+                        reason: block.reason
+                      };
+                    }
+                    acc[block.blocked_date].slots.push(block.blocked_time_slot);
+                    return acc;
+                  }, {})).map((group: any) => (
+                    <div key={group.date} className={`flex justify-between items-center bg-white border p-5 rounded-2xl group transition-all ${editingBlockDate === group.date ? 'border-[#7B2FBE] shadow-lg shadow-purple-50' : 'border-gray-100 hover:border-purple-100'}`}>
+                      <div>
+                        <p className="text-sm font-black text-gray-900 mb-2">{group.date}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {group.slots.map((slot: string) => (
+                            <span key={slot} className="text-[9px] text-[#7B2FBE] font-black uppercase tracking-wider bg-purple-50 px-2 py-0.5 rounded-md">{slot}</span>
+                          ))}
+                          <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider ml-1">· {group.reason}</span>
                         </div>
-                      ) : (
-                        <>
-                          <div>
-                            <p className="text-sm font-black text-gray-900 mb-1">{tb.blocked_date}</p>
-                            <div className="flex items-center gap-3">
-                              <span className="text-[9px] text-red-500 font-black uppercase tracking-wider bg-red-50 px-2 py-0.5 rounded-md">{tb.blocked_time_slot}</span>
-                              <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider">· {tb.reason}</span>
-                            </div>
-                          </div>
-                          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-all">
-                            <button 
-                              onClick={() => {
-                                setEditingBlockId(tb.id);
-                                setEditBlockDate(tb.blocked_date);
-                                setEditBlockSlot(tb.blocked_time_slot);
-                                setEditBlockReason(tb.reason);
-                              }}
-                              className="p-2.5 text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50 rounded-xl transition-all active:scale-90"
-                            >
-                              <Edit2 size={16} />
-                            </button>
-                            <button onClick={() => deleteBlock(tb.id)} className="p-2.5 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-90">
-                              <Trash2 size={16} />
-                            </button>
-                          </div>
-                        </>
-                      )}
+                      </div>
+                      <div className="flex gap-1">
+                        <button 
+                          onClick={() => {
+                            setEditingBlockDate(group.date);
+                            setBlockDate(group.date);
+                            setSelectedSlots(group.slots);
+                            setBlockReason(group.reason);
+                            // Scroll to form
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="p-2.5 text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50 rounded-xl transition-all active:scale-90"
+                        >
+                          <Edit2 size={16} />
+                        </button>
+                        <button onClick={() => deleteBlock(group.date)} className="p-2.5 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-90">
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
