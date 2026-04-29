@@ -53,13 +53,14 @@ export default function ReviewsSection() {
   const getInitials = (name: string) => name.split(' ').map(n => n[0]).join('').toUpperCase();
 
   return (
-    <section className="pb-28 pt-4 px-4 bg-[#f8f9fa] overflow-hidden" id="reviews">
+    <section className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 bg-[#f8f9fa] shadow-[0_-20px_40px_rgba(0,0,0,0.03)] overflow-hidden" id="reviews">
       <div className="max-w-7xl mx-auto">
         {/* Header */}
         <div className="text-center mb-20">
           <motion.span
             initial={{ opacity: 0 }}
             whileInView={{ opacity: 1 }}
+            viewport={{ once: true }}
             className="inline-block bg-purple-50 text-[#7B2FBE] text-xs font-black uppercase tracking-[0.4em] px-6 py-2.5 rounded-full mb-6"
           >
             TESTIMONIALS

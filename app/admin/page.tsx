@@ -113,7 +113,7 @@ export default function AdminPage() {
 
     setLoadingAdmins(true);
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/admin-users?action=list`, {
+      const res = await fetch(`/api/admin/users`, {
         headers: { "Authorization": `Bearer ${token}` }
       });
       const data = await res.json();
@@ -264,29 +264,31 @@ export default function AdminPage() {
     setNewAdminError("");
     setNewAdminSuccess("");
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(
-        `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/create-admin`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${session?.access_token}`,
-          },
-          body: JSON.stringify({ email: newAdminEmail, password: newAdminPassword }),
-        }
+      // Create a temporary client that doesn't persist session to avoid logging out the current admin
+      const tempClient = supabase.auth.admin || supabase; // Fallback, but we use a manual temp client
+      
+      const { createClient } = await import('@supabase/supabase-js');
+      const tempClientNoSession = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL || "", 
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", 
+        { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
       );
-      const json = await res.json();
-      if (!res.ok) {
-        setNewAdminError(json.error || "Failed to create admin");
-      } else {
-        setNewAdminSuccess(`✓ Admin created: ${json.user?.email}`);
-        setNewAdminEmail("");
-        setNewAdminPassword("");
-        fetchAdmins(session?.access_token || "");
-      }
-    } catch {
-      setNewAdminError("Network error. Please try again.");
+
+      const { data, error } = await tempClientNoSession.auth.signUp({
+        email: newAdminEmail,
+        password: newAdminPassword,
+      });
+
+      if (error) throw error;
+      
+      setNewAdminSuccess(`✓ Admin created: ${data.user?.email}`);
+      setNewAdminEmail("");
+      setNewAdminPassword("");
+      
+      // Automatically refresh the list if possible
+      fetchAdmins("");
+    } catch (err: any) {
+      setNewAdminError(err.message || "Failed to create admin");
     } finally {
       setNewAdminLoading(false);
     }
@@ -295,7 +297,7 @@ export default function AdminPage() {
   const handleDeleteAdmin = async (adminId: string) => {
     if (!confirm("Are you sure you want to delete this admin account?")) return;
     const { data: { session } } = await supabase.auth.getSession();
-    await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/admin-users`, {
+    await fetch(`/api/admin/users`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session?.access_token}` },
       body: JSON.stringify({ id: adminId })
@@ -306,7 +308,7 @@ export default function AdminPage() {
   const handleDeactivateAdmin = async (adminId: string, isDeactivated: boolean) => {
     if (!confirm(`Are you sure you want to ${isDeactivated ? 'activate' : 'deactivate'} this admin?`)) return;
     const { data: { session } } = await supabase.auth.getSession();
-    await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/admin-users?action=deactivate`, {
+    await fetch(`/api/admin/users`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session?.access_token}` },
       body: JSON.stringify({ id: adminId, deactivate: !isDeactivated })
@@ -1027,20 +1029,18 @@ export default function AdminPage() {
                   </h3>
                   <form onSubmit={handleAddAdmin} className="space-y-4">
                     <div>
-                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Admin Email</label>
                       <input
                         type="email" required value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)}
-                        placeholder="admin-name@pcfix.com"
+                        placeholder="Enter email"
                         className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
                       />
                     </div>
                     <div>
-                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">Access Password</label>
                       <div className="relative">
                         <input
                           type={showNewPassword ? "text" : "password"} required minLength={6}
                           value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)}
-                          placeholder="••••••••"
+                          placeholder="Enter password"
                           className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 pr-12 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
                         />
                         <button type="button" onClick={() => setShowNewPassword(!showNewPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#7B2FBE] transition-colors">

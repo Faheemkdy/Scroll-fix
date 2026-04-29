@@ -43,7 +43,7 @@ export default function StatusTracker() {
   };
 
   return (
-    <section className="py-16 px-4 bg-[#f9fafb]" id="track-repair">
+    <section className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 bg-[#f9fafb] shadow-[0_-20px_40px_rgba(0,0,0,0.03)]" id="track-repair">
       <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-12 items-start">
 
         {/* Status Tracker */}

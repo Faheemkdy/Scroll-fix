@@ -5,7 +5,7 @@ import { Phone, ArrowRight, Zap } from "lucide-react";
 
 export default function FinalCTA() {
   return (
-    <section className="relative pb-20 pt-4 px-4 overflow-hidden">
+    <section className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 overflow-hidden shadow-[0_-20px_40px_rgba(0,0,0,0.1)]">
       {/* Background Gradient */}
       <div className="absolute inset-0 bg-gradient-to-br from-[#7B2FBE] via-[#9b4de0] to-[#4c1d95]" />
       

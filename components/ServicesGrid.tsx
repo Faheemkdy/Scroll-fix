@@ -31,7 +31,7 @@ export default function ServicesGrid() {
   return (
     <>
       {/* ── Services Grid ── */}
-      <section className="py-24 px-4 bg-[#fafafa]" id="services">
+      <section className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 bg-[#fafafa] shadow-[0_-20px_40px_rgba(0,0,0,0.03)]" id="services">
         <div className="max-w-7xl mx-auto">
           {/* Header */}
           <motion.div

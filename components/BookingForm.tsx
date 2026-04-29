@@ -50,6 +50,7 @@ export default function BookingForm() {
   const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [blockReason, setBlockReason] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
 
   useEffect(() => {
     if (formData.preferred_date) {
@@ -174,7 +175,7 @@ export default function BookingForm() {
   return (
     <section
       id="booking-section"
-      className="relative pb-28 pt-4 px-4 overflow-hidden"
+      className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 overflow-hidden shadow-[0_-20px_40px_rgba(0,0,0,0.1)]"
       style={{ background: "linear-gradient(135deg, #7B2FBE, #4c1d95)" }}
     >
       {/* Background shapes */}
@@ -409,10 +410,37 @@ export default function BookingForm() {
               </span>
             </label>
 
+            {/* Terms & Privacy acceptance */}
+            <label className={`flex items-start gap-4 cursor-pointer group mb-6 p-5 rounded-2xl border transition-all ${
+              acceptedTerms ? 'bg-purple-50 border-purple-300' : 'bg-gray-50 border-gray-100 hover:border-purple-200'
+            }`}>
+              <div className={`w-6 h-6 rounded border-2 flex items-center justify-center flex-shrink-0 mt-0.5 transition-all ${
+                acceptedTerms ? 'bg-[#7B2FBE] border-[#7B2FBE]' : 'border-gray-300'
+              }`}>
+                {acceptedTerms && (
+                  <svg width="12" height="10" viewBox="0 0 12 10" fill="none">
+                    <path d="M1 5L4.5 8.5L11 1" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </div>
+              <input
+                type="checkbox"
+                className="hidden"
+                checked={acceptedTerms}
+                onChange={e => setAcceptedTerms(e.target.checked)}
+              />
+              <span className="text-gray-600 text-sm leading-relaxed">
+                I have read and agree to the{" "}
+                <a href="/privacy-policy" target="_blank" className="text-[#7B2FBE] font-bold hover:underline">Privacy Policy</a>,{" "}
+                <a href="/terms-of-service" target="_blank" className="text-[#7B2FBE] font-bold hover:underline">Terms of Service</a>, and{" "}
+                <a href="/refund-policy" target="_blank" className="text-[#7B2FBE] font-bold hover:underline">Refund Policy</a>.
+              </span>
+            </label>
+
             {/* Submit */}
             <button
               type="submit"
-              disabled={isSubmitting || !formData.preferred_time_slot}
+              disabled={isSubmitting || !formData.preferred_time_slot || !acceptedTerms}
               className="w-full py-5 bg-[#7B2FBE] text-white font-black text-sm rounded-2xl
                 hover:bg-[#6a28a5] hover:-translate-y-1 transition-all duration-300
                 shadow-2xl shadow-purple-200

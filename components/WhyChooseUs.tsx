@@ -23,7 +23,7 @@ const reasons = [
 
 export default function WhyChooseUs() {
   return (
-    <section className="relative pb-28 pt-4 px-4 bg-[#0F172A] overflow-hidden" id="why-us">
+    <section className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 bg-[#0F172A] shadow-[0_-20px_40px_rgba(0,0,0,0.2)] overflow-hidden" id="why-us">
       {/* Abstract Background Particles */}
       <div className="absolute inset-0 pointer-events-none">
         <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-purple-500/10 rounded-full blur-[120px]" />
@@ -38,6 +38,7 @@ export default function WhyChooseUs() {
           <motion.span 
             initial={{ opacity: 0 }}
             whileInView={{ opacity: 1 }}
+            viewport={{ once: true }}
             className="inline-block text-[#A855F7] text-xs font-black uppercase tracking-[0.4em] mb-4"
           >
             THE PCFIX ADVANTAGE
@@ -45,6 +46,7 @@ export default function WhyChooseUs() {
           <motion.h2 
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
             className="text-4xl md:text-6xl font-black text-white leading-tight"
           >
             Why Trusts <br />
@@ -59,7 +61,7 @@ export default function WhyChooseUs() {
               initial={{ opacity: 0, y: 30 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
-              transition={{ delay: i * 0.2 }}
+              transition={{ duration: 0.8, delay: i * 0.15, ease: [0.16, 1, 0.3, 1] }}
               whileHover={{ y: -10 }}
               className="group relative p-10 rounded-[2.5rem] bg-white/5 border border-white/10 backdrop-blur-xl hover:bg-white/10 hover:border-purple-500/30 transition-all duration-500"
             >

@@ -27,12 +27,13 @@ export default function FAQ() {
   const [activeIndex, setActiveIndex] = useState<number | null>(0);
 
   return (
-    <section className="pb-28 pt-8 px-4 bg-[#f8f9fa]" id="faq">
+    <section className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 bg-white shadow-[0_-20px_40px_rgba(0,0,0,0.03)]" id="faq">
       <div className="max-w-4xl mx-auto">
         <div className="text-center mb-16">
           <motion.span 
             initial={{ opacity: 0 }}
             whileInView={{ opacity: 1 }}
+            viewport={{ once: true }}
             className="inline-block text-[#7B2FBE] text-xs font-black uppercase tracking-[0.4em] mb-4"
           >
             QUESTIONS & ANSWERS
@@ -40,6 +41,7 @@ export default function FAQ() {
           <motion.h2 
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
             className="text-4xl md:text-5xl font-black text-gray-900"
           >
             Common Queries
@@ -53,7 +55,7 @@ export default function FAQ() {
               initial={{ opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
-              transition={{ delay: i * 0.1 }}
+              transition={{ duration: 0.6, delay: i * 0.08, ease: [0.16, 1, 0.3, 1] }}
               className={`rounded-2xl border transition-all duration-300 ${
                 activeIndex === i 
                   ? "bg-white border-[#7B2FBE]/20 shadow-xl shadow-purple-100/50" 

@@ -55,7 +55,7 @@ export default function StatsBar() {
               initial={{ opacity: 0, y: 20 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true }}
-              transition={{ delay: i * 0.1 }}
+              transition={{ duration: 0.8, delay: i * 0.1, ease: [0.16, 1, 0.3, 1] }}
               className="group p-8 rounded-3xl bg-gray-50 border border-gray-100 hover:border-purple-200 hover:bg-white hover:shadow-xl hover:shadow-purple-100 transition-all duration-500 text-center"
             >
               <div className="flex justify-center mb-4 text-[#7B2FBE] group-hover:scale-110 transition-transform">

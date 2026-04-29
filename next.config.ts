@@ -22,7 +22,7 @@ const nextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.supabase.co; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https://*.supabase.co https://*.resend.com https://*.resend.dev; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.supabase.co https://*.resend.com; frame-src 'none'; object-src 'none';",
+            value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.supabase.co; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: https://*.supabase.co https://*.resend.com https://*.resend.dev; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.supabase.co https://*.resend.com; frame-src 'self' https://www.google.com https://google.com; object-src 'none';",
           },
           {
             key: 'Strict-Transport-Security',

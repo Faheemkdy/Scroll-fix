@@ -41,12 +41,13 @@ export default function ProcessSteps() {
   });
 
   return (
-    <section className="pb-28 pt-4 px-4 bg-white overflow-hidden" id="process" ref={containerRef}>
+    <section className="relative z-10 rounded-t-[3rem] -mt-12 py-24 px-4 bg-white shadow-[0_-20px_40px_rgba(0,0,0,0.03)] overflow-hidden" id="process" ref={containerRef}>
       <div className="max-w-7xl mx-auto">
         <div className="text-center mb-24">
           <motion.span 
             initial={{ opacity: 0 }}
             whileInView={{ opacity: 1 }}
+            viewport={{ once: true }}
             className="inline-block text-[#7B2FBE] text-xs font-black uppercase tracking-[0.4em] mb-4"
           >
             OUR WORKFLOW
@@ -54,6 +55,7 @@ export default function ProcessSteps() {
           <motion.h2 
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
             className="text-4xl md:text-5xl font-black text-gray-900"
           >
             How We Handle Your <span className="text-[#7B2FBE]">Repairs</span>
@@ -77,7 +79,7 @@ export default function ProcessSteps() {
                 initial={{ opacity: 0, scale: 0.9 }}
                 whileInView={{ opacity: 1, scale: 1 }}
                 viewport={{ once: true }}
-                transition={{ delay: i * 0.2 }}
+                transition={{ duration: 0.8, delay: i * 0.15, ease: [0.16, 1, 0.3, 1] }}
                 className="flex flex-col items-center text-center lg:items-start lg:text-left"
               >
                 <div className="w-20 h-20 rounded-3xl bg-white border-4 border-gray-50 flex items-center justify-center text-[#7B2FBE] shadow-xl shadow-purple-100 mb-8 transform group-hover:rotate-6 transition-all">
