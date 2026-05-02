@@ -20,6 +20,8 @@ type DayEntry = {
   description: string;
   amount: number;
   created_at: string;
+  buying_rate?: number;
+  selling_rate?: number;
 };
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -251,13 +253,15 @@ export default function AdminPage() {
       alert("Please fill all required fields.");
       return;
     }
-    const payload = { 
+    const payload: any = { 
       date: newEntry.date, 
       type: newEntry.type, 
       category: newEntry.category, 
       description: newEntry.description || "", 
       amount: Number(newEntry.amount) 
     };
+    if (newEntry.buying_rate !== undefined) payload.buying_rate = Number(newEntry.buying_rate);
+    if (newEntry.selling_rate !== undefined) payload.selling_rate = Number(newEntry.selling_rate);
     try {
       if (editEntryId) {
         const { error } = await supabase.from("daysheet").update(payload).eq("id", editEntryId);
@@ -281,7 +285,7 @@ export default function AdminPage() {
 
   const startEditEntry = (e: DayEntry) => {
     setEditEntryId(e.id);
-    setNewEntry({ type: e.type, date: e.date, category: e.category, description: e.description, amount: e.amount });
+    setNewEntry({ type: e.type, date: e.date, category: e.category, description: e.description, amount: e.amount, buying_rate: e.buying_rate, selling_rate: e.selling_rate });
     setShowAddEntry(true);
   };
 
@@ -907,7 +911,7 @@ export default function AdminPage() {
                   <table className="w-full text-left">
                     <thead>
                       <tr style={{ background: "#FAFAF8" }}>
-                        {["Date", "Type", "Category", "Description", "Amount", ""].map(h => (
+                        {["Date", "Type", "Category", "Description", "Buy/Sell Rate", "Amount", ""].map(h => (
                           <th key={h} className="px-6 py-3 text-[10px] mono uppercase tracking-widest text-gray-400 font-normal">{h}</th>
                         ))}
                       </tr>
@@ -923,6 +927,14 @@ export default function AdminPage() {
                           </td>
                           <td className="px-6 py-4 text-xs text-gray-600">{e.category}</td>
                           <td className="px-6 py-4 text-xs text-gray-500">{e.description || <span className="text-gray-300">—</span>}</td>
+                          <td className="px-6 py-4">
+                            {e.type === "income" && (e.buying_rate || e.selling_rate) ? (
+                              <div className="flex flex-col gap-0.5 text-xs">
+                                <span className="text-gray-500">Buy: {e.buying_rate ? fmt(e.buying_rate) : "—"}</span>
+                                <span className="text-gray-500">Sell: {e.selling_rate ? fmt(e.selling_rate) : "—"}</span>
+                              </div>
+                            ) : <span className="text-gray-300">—</span>}
+                          </td>
                           <td className="px-6 py-4">
                             <span className={`text-sm font-semibold ${e.type === "income" ? "text-emerald-700" : "text-red-700"}`}>
                               {e.type === "income" ? "+" : "-"}{fmt(e.amount)}
