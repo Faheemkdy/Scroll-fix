@@ -13,13 +13,7 @@ import FinalCTA from "@/components/FinalCTA";
 import LocationSection from "@/components/LocationSection";
 import Footer from "@/components/Footer";
 import WhatsAppChat from "@/components/WhatsAppChat";
-import {
-  WaveDown,
-  WaveUp,
-  WaveToPurple,
-  WaveFromPurple,
-  WavePurpleToDark,
-} from "@/components/WaveSeparator";
+
 
 export default function Home() {
   return (

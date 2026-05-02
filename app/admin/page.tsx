@@ -1,19 +1,56 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { motion } from "framer-motion";
+import React, { useEffect, useState, useMemo } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 import { supabase } from "@/lib/supabase";
-import { LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle, AlertCircle, Users, UserPlus, ShieldCheck, Eye, EyeOff, Search, ChevronDown, ChevronUp, Mail, MapPin, X, Edit2, Check, MessageSquare } from "lucide-react";
+import {
+  LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle,
+  AlertCircle, Users, ShieldCheck, Eye, EyeOff, Search, ChevronDown,
+  ChevronUp, Mail, MapPin, X, Edit2, Check, IndianRupee, TrendingUp,
+  TrendingDown, FileText, Filter, Plus, Wallet, BarChart3, ChevronRight
+} from "lucide-react";
 
+// ── Types ─────────────────────────────────────────────────────────────────────
+type Tab = "dashboard" | "daysheet" | "security";
+type DayEntry = {
+  id: string;
+  date: string;
+  type: "income" | "expense";
+  category: string;
+  description: string;
+  amount: number;
+  created_at: string;
+};
+
+// ── Constants ─────────────────────────────────────────────────────────────────
+const TIME_SLOTS = ["ALL", "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"];
+const INCOME_CATS = ["Service Charge", "Repair Fee", "Parts Sale", "Consultation", "Other Income"];
+const EXPENSE_CATS = ["Parts Purchase", "Tools", "Transport", "Rent", "Salaries", "Utilities", "Marketing", "Other Expense"];
+
+const STATUS_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
+  "Pending": { bg: "bg-amber-50", text: "text-amber-700", dot: "bg-amber-400" },
+  "Confirmed": { bg: "bg-blue-50", text: "text-blue-700", dot: "bg-blue-400" },
+  "Engineer Assigned": { bg: "bg-violet-50", text: "text-violet-700", dot: "bg-violet-400" },
+  "On The Way": { bg: "bg-orange-50", text: "text-orange-700", dot: "bg-orange-400" },
+  "Completed": { bg: "bg-emerald-50", text: "text-emerald-700", dot: "bg-emerald-400" },
+  "Cancelled": { bg: "bg-red-50", text: "text-red-600", dot: "bg-red-400" },
+};
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+const fmt = (n: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
+const today = () => new Date().toISOString().split("T")[0];
+const nDaysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().split("T")[0]; };
+
+// ══════════════════════════════════════════════════════════════════════════════
 export default function AdminPage() {
   const [session, setSession] = useState<any>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loadingAuth, setLoadingAuth] = useState(true);
 
-  // Recovery State
+  // Recovery
   const [isRecovering, setIsRecovering] = useState(false);
-  const [recoveryStep, setRecoveryStep] = useState(1); // 1: Email, 2: OTP/NewPass
+  const [recoveryStep, setRecoveryStep] = useState(1);
   const [recoveryEmail, setRecoveryEmail] = useState("");
   const [recoveryOTP, setRecoveryOTP] = useState("");
   const [recoveryNewPassword, setRecoveryNewPassword] = useState("");
@@ -21,1096 +58,950 @@ export default function AdminPage() {
   const [recoveryLoading, setRecoveryLoading] = useState(false);
   const [recoverySuccess, setRecoverySuccess] = useState(false);
 
-  // UI State
-  const [showSecurity, setShowSecurity] = useState(false);
-
+  // App state
+  const [activeTab, setActiveTab] = useState<Tab>("dashboard");
   const [bookings, setBookings] = useState<any[]>([]);
   const [timeBlocks, setTimeBlocks] = useState<any[]>([]);
   const [filterStatus, setFilterStatus] = useState("All");
   const [filterDate, setFilterDate] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedBookingId, setExpandedBookingId] = useState<string | null>(null);
-  
   const [blockDate, setBlockDate] = useState("");
   const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
   const [blockReason, setBlockReason] = useState("");
-
-  // Add Admin states
+  const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
+  const [editDate, setEditDate] = useState("");
+  const [editSlot, setEditSlot] = useState("");
+  const [editingBlockDate, setEditingBlockDate] = useState<string | null>(null);
+  const [adminsList, setAdminsList] = useState<any[]>([]);
+  const [loadingAdmins, setLoadingAdmins] = useState(false);
   const [newAdminEmail, setNewAdminEmail] = useState("");
   const [newAdminPassword, setNewAdminPassword] = useState("");
   const [newAdminLoading, setNewAdminLoading] = useState(false);
   const [newAdminSuccess, setNewAdminSuccess] = useState("");
   const [newAdminError, setNewAdminError] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showAdminPanel, setShowAdminPanel] = useState(false);
-  const [adminsList, setAdminsList] = useState<any[]>([]);
-  const [loadingAdmins, setLoadingAdmins] = useState(false);
-  const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
-  const [editDate, setEditDate] = useState("");
-  const [editSlot, setEditSlot] = useState("");
-  const [editingBlockDate, setEditingBlockDate] = useState<string | null>(null);
-  const [editBlockDate, setEditBlockDate] = useState("");
-  const [editBlockSlot, setEditBlockSlot] = useState("");
-  const [editBlockReason, setEditBlockReason] = useState("");
 
-  const TIME_SLOTS = ["ALL", "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"];
+  // Daysheet state
+  const [dayEntries, setDayEntries] = useState<DayEntry[]>([]);
+  const [dsFilterRange, setDsFilterRange] = useState<"all" | "today" | "15" | "30">("30");
+  const [dsFilterDate, setDsFilterDate] = useState("");
+  const [dsSearch, setDsSearch] = useState("");
+  const [dsFilterType, setDsFilterType] = useState<"all" | "income" | "expense">("all");
+  const [showAddEntry, setShowAddEntry] = useState(false);
+  const [newEntry, setNewEntry] = useState<Partial<DayEntry>>({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" });
+  const [editEntryId, setEditEntryId] = useState<string | null>(null);
 
+  // ── Supabase Auth ────────────────────────────────────────────────────────────
   useEffect(() => {
-    setFilterDate("");
-
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
-      setLoading(false);
-      if (session) {
-        fetchData();
-        fetchAdmins(session.access_token);
-      }
+      setLoadingAuth(false);
+      if (session) { fetchData(); fetchDaysheet(); }
     });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      if (session) {
-        fetchData();
-        fetchAdmins(session.access_token);
-      }
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => {
+      setSession(s);
+      if (s) { fetchData(); fetchDaysheet(); }
     });
     return () => subscription.unsubscribe();
   }, []);
 
   const fetchData = async () => {
-    // Basic data fetch for all admins
-    const today = new Date().toISOString().split('T')[0];
+    const td = today();
     const { data: bData } = await supabase.from("bookings").select("*").order("created_at", { ascending: false });
-    const { data: tData } = await supabase.from("time_blocks")
-      .select("*")
-      .gte("blocked_date", today) // Only show today and future blocks
-      .order("blocked_date", { ascending: true });
-    
+    const { data: tData } = await supabase.from("time_blocks").select("*").gte("blocked_date", td).order("blocked_date", { ascending: true });
     setBookings(bData || []);
     setTimeBlocks(tData || []);
-
-    // Only fetch admin list if master admin
     const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user?.email === 'admin@pcfix.com') {
-      fetchAdmins(session.access_token);
+    if (session?.user?.email === "admin@pcfix.com") fetchAdmins(session.access_token);
+  };
+
+  const fetchDaysheet = async () => {
+    const { data, error } = await supabase.from("daysheet").select("*").order("date", { ascending: false });
+    if (error) {
+      console.error("Fetch error:", error);
+      return;
     }
-  };
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) alert(error.message);
-    setLoading(false);
-  };
-
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
+    setDayEntries(data || []);
   };
 
   const fetchAdmins = async (token: string) => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user?.email !== 'admin@pcfix.com') return;
-
     setLoadingAdmins(true);
     try {
-      const res = await fetch(`/api/admin/users`, {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
+      const res = await fetch("/api/admin/users", { headers: { Authorization: `Bearer ${token}` } });
       const data = await res.json();
       if (data.users) setAdminsList(data.users);
-    } catch (e) {
-      console.error("Security fetch error:", e);
-    } finally {
-      setLoadingAdmins(false);
-    }
+    } catch (e) { console.error(e); }
+    finally { setLoadingAdmins(false); }
   };
 
-  const updateStatus = async (id: string, status: string) => {
-    await supabase.from("bookings").update({ status }).eq("id", id);
-    
-    const booking = bookings.find(b => b.id === id);
-    if (booking) {
-      fetch('/api/email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'STATUS_UPDATE',
-          booking: booking,
-          status: status
-        })
-      }).catch(err => console.error("Failed to send status update email:", err));
-    }
-
-    fetchData();
-  };
-
-  const handleWhatsApp = (booking: any) => {
-    const phone = booking.phone_number.replace(/\D/g, '');
-    const name = booking.full_name;
-    const service = booking.service_needed;
-    const status = booking.status;
-    const date = booking.preferred_date;
-    const time = booking.preferred_time_slot;
-    const token = booking.feedback_token;
-    
-    // Use the current window location to build the review URL
-    const reviewUrl = `${window.location.origin}/review/${token}`;
-
-    let message = `Hi ${name}, this is PCFIX IT Solutions regarding your booking for ${service}. `;
-
-    if (status === 'Pending') {
-      message += "We have received your request and will contact you shortly to confirm.";
-    } else if (status === 'Confirmed') {
-      message += `Your booking is confirmed for ${date} at ${time}.`;
-    } else if (status === 'Engineer Assigned') {
-      message += "Our engineer has been assigned and will be arriving as scheduled.";
-    } else if (status === 'On The Way') {
-      message += "Our technician is currently on the way to your location.";
-    } else if (status === 'Completed') {
-      message += `Your service is successfully completed! We would love to hear your feedback. Please rate us here: ${reviewUrl}`;
-    } else if (status === 'Cancelled') {
-      message += "Your booking has been cancelled. If you have any questions, feel free to contact us.";
-    }
-
-    const whatsappUrl = `https://wa.me/91${phone}?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, '_blank');
-  };
-
-  const updateBookingDate = async (id: string) => {
-    if (!editDate) return;
-    await supabase.from("bookings").update({ 
-      preferred_date: editDate,
-      preferred_time_slot: editSlot || bookings.find(b => b.id === id)?.preferred_time_slot 
-    }).eq("id", id);
-    setEditingBookingId(null);
-    fetchData();
-  };
-
-  const deleteBooking = async (id: string) => {
-    if (confirm("Are you sure you want to delete this booking?")) {
-      await supabase.from("bookings").delete().eq("id", id);
-      fetchData();
-    }
-  };
-
-  const handleAddBlock = async (e: React.FormEvent) => {
+  // ── Login / Recovery ─────────────────────────────────────────────────────────
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (selectedSlots.length === 0) {
-      alert("Please select at least one slot.");
-      return;
-    }
-
-    if (editingBlockDate) {
-      // 1. Remove ALL old blocks for that date
-      await supabase.from("time_blocks").delete().eq("blocked_date", editingBlockDate);
-      
-      // 2. Insert all new selected slots
-      const blocksToInsert = selectedSlots.map(slot => ({
-        blocked_date: blockDate,
-        blocked_time_slot: slot,
-        reason: blockReason || "Admin Blocked"
-      }));
-
-      const { error } = await supabase.from("time_blocks").insert(blocksToInsert);
-
-      if (error) alert(error.message);
-      else {
-        setEditingBlockDate(null);
-        setBlockDate(""); 
-        setSelectedSlots([]); 
-        setBlockReason("");
-        fetchData();
-      }
-    } else {
-      // Insert new blocks
-      const blocksToInsert = selectedSlots.map(slot => ({
-        blocked_date: blockDate,
-        blocked_time_slot: slot,
-        reason: blockReason || "Admin Blocked"
-      }));
-
-      const { error } = await supabase.from("time_blocks").insert(blocksToInsert);
-      
-      if (error) alert(error.message);
-      else {
-        setBlockDate(""); 
-        setSelectedSlots([]); 
-        setBlockReason("");
-        fetchData();
-      }
-    }
-  };
-
-  const deleteBlock = async (date: string) => {
-    if (confirm("Are you sure you want to remove all restrictions for this date?")) {
-      await supabase.from("time_blocks").delete().eq("blocked_date", date);
-      fetchData();
-    }
-  };
-
-  const updateBlock = async (id: string) => {
-    await supabase.from("time_blocks").update({
-      blocked_date: editBlockDate,
-      blocked_time_slot: editBlockSlot,
-      reason: editBlockReason
-    }).eq("id", id);
-    setEditingBlockDate(null);
-    fetchData();
-  };
-
-  const handleAddAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setNewAdminLoading(true);
-    setNewAdminError("");
-    setNewAdminSuccess("");
-    try {
-      // Create a temporary client that doesn't persist session to avoid logging out the current admin
-      const tempClient = supabase.auth.admin || supabase; // Fallback, but we use a manual temp client
-      
-      const { createClient } = await import('@supabase/supabase-js');
-      const tempClientNoSession = createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL || "", 
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", 
-        { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
-      );
-
-      const { data, error } = await tempClientNoSession.auth.signUp({
-        email: newAdminEmail,
-        password: newAdminPassword,
-      });
-
-      if (error) throw error;
-      
-      setNewAdminSuccess(`✓ Admin created: ${data.user?.email}`);
-      setNewAdminEmail("");
-      setNewAdminPassword("");
-      
-      // Automatically refresh the list if possible
-      fetchAdmins("");
-    } catch (err: any) {
-      setNewAdminError(err.message || "Failed to create admin");
-    } finally {
-      setNewAdminLoading(false);
-    }
-  };
-
-  const handleDeleteAdmin = async (adminId: string) => {
-    if (!confirm("Are you sure you want to delete this admin account?")) return;
-    const { data: { session } } = await supabase.auth.getSession();
-    await fetch(`/api/admin/users`, {
-      method: "DELETE",
-      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session?.access_token}` },
-      body: JSON.stringify({ id: adminId })
-    });
-    fetchAdmins(session?.access_token || "");
-  };
-
-  const handleDeactivateAdmin = async (adminId: string, isDeactivated: boolean) => {
-    if (!confirm(`Are you sure you want to ${isDeactivated ? 'activate' : 'deactivate'} this admin?`)) return;
-    const { data: { session } } = await supabase.auth.getSession();
-    await fetch(`/api/admin/users`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${session?.access_token}` },
-      body: JSON.stringify({ id: adminId, deactivate: !isDeactivated })
-    });
-    fetchAdmins(session?.access_token || "");
-  };
-
-  const handleChangeOwnPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newAdminPassword.length < 6) return alert("Password must be at least 6 characters");
-    
-    const { data: { session } } = await supabase.auth.getSession();
-    const userEmail = session?.user?.email;
-
-    const { error } = await supabase.auth.updateUser({ password: newAdminPassword });
-    if (error) alert("Error changing password: " + error.message);
-    else {
-      // Trigger security notification
-      try {
-        await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/notify-security`, {
-          method: "POST",
-          headers: { 
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${session?.access_token}`
-          },
-          body: JSON.stringify({ 
-            type: "PASSWORD_CHANGE",
-            email: userEmail,
-            timestamp: new Date().toISOString()
-          })
-        });
-      } catch (err) {
-        console.warn("Notification trigger failed, but password was updated.");
-      }
-
-      alert("Password updated successfully!");
-      setNewAdminPassword("");
-    }
+    setLoadingAuth(true);
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) alert(error.message);
+    setLoadingAuth(false);
   };
 
   const handleSendRecoveryOTP = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRecoveryLoading(true);
-    setRecoveryError("");
+    setRecoveryLoading(true); setRecoveryError("");
     const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail);
-    if (error) setRecoveryError(error.message);
-    else setRecoveryStep(2);
+    if (error) setRecoveryError(error.message); else setRecoveryStep(2);
     setRecoveryLoading(false);
   };
 
   const handleVerifyAndReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    setRecoveryLoading(true);
-    setRecoveryError("");
-    
-    // Note: Supabase's verifyOtp for recovery often handles the session automatically
-    const { error: verifyError } = await supabase.auth.verifyOtp({
-      email: recoveryEmail,
-      token: recoveryOTP,
-      type: 'recovery'
-    });
-
-    if (verifyError) {
-      setRecoveryError(verifyError.message);
-      setRecoveryLoading(false);
-      return;
-    }
-
-    const { error: updateError } = await supabase.auth.updateUser({
-      password: recoveryNewPassword
-    });
-
-    if (updateError) setRecoveryError(updateError.message);
-    else {
-      setRecoverySuccess(true);
-      setTimeout(() => {
-        setIsRecovering(false);
-        setRecoveryStep(1);
-        setRecoverySuccess(false);
-      }, 3000);
-    }
+    setRecoveryLoading(true); setRecoveryError("");
+    const { error: vErr } = await supabase.auth.verifyOtp({ email: recoveryEmail, token: recoveryOTP, type: "recovery" });
+    if (vErr) { setRecoveryError(vErr.message); setRecoveryLoading(false); return; }
+    const { error: uErr } = await supabase.auth.updateUser({ password: recoveryNewPassword });
+    if (uErr) setRecoveryError(uErr.message);
+    else { setRecoverySuccess(true); setTimeout(() => { setIsRecovering(false); setRecoveryStep(1); setRecoverySuccess(false); }, 3000); }
     setRecoveryLoading(false);
   };
 
-  if (loading) return (
-    <div className="flex items-center justify-center min-h-screen bg-gray-50">
-      <div className="text-center">
-        <div className="w-10 h-10 border-4 border-[#7B2FBE] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-        <p className="text-gray-500 font-medium">Loading...</p>
+  // ── Booking Actions ──────────────────────────────────────────────────────────
+  const updateStatus = async (id: string, status: string) => {
+    await supabase.from("bookings").update({ status }).eq("id", id);
+    const booking = bookings.find(b => b.id === id);
+    if (booking) fetch("/api/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "STATUS_UPDATE", booking, status }) }).catch(console.error);
+    fetchData();
+  };
+
+  const updateBookingDate = async (id: string) => {
+    if (!editDate) return;
+    await supabase.from("bookings").update({ preferred_date: editDate, preferred_time_slot: editSlot || bookings.find(b => b.id === id)?.preferred_time_slot }).eq("id", id);
+    setEditingBookingId(null); fetchData();
+  };
+
+  const deleteBooking = async (id: string) => {
+    if (confirm("Delete this booking?")) { await supabase.from("bookings").delete().eq("id", id); fetchData(); }
+  };
+
+  const handleWhatsApp = (b: any) => {
+    const phone = b.phone_number.replace(/\D/g, "");
+    const reviewUrl = `${window.location.origin}/review/${b.feedback_token}`;
+    let msg = `Hi ${b.full_name}, this is PCFIX IT Solutions regarding your booking for ${b.service_needed}. `;
+    if (b.status === "Completed") msg += `Your service is successfully completed! Please rate us: ${reviewUrl}`;
+    else if (b.status === "Confirmed") msg += `Your booking is confirmed for ${b.preferred_date} at ${b.preferred_time_slot}.`;
+    else if (b.status === "On The Way") msg += "Our technician is on the way to your location.";
+    else if (b.status === "Cancelled") msg += "Your booking has been cancelled.";
+    else msg += "We have received your request and will contact you shortly.";
+    window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(msg)}`, "_blank");
+  };
+
+  // ── Block Actions ────────────────────────────────────────────────────────────
+  const handleAddBlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedSlots.length === 0) { alert("Select at least one slot."); return; }
+    if (editingBlockDate) await supabase.from("time_blocks").delete().eq("blocked_date", editingBlockDate);
+    const blocks = selectedSlots.map(slot => ({ blocked_date: blockDate, blocked_time_slot: slot, reason: blockReason || "Admin Blocked" }));
+    const { error } = await supabase.from("time_blocks").insert(blocks);
+    if (error) alert(error.message);
+    else { setEditingBlockDate(null); setBlockDate(""); setSelectedSlots([]); setBlockReason(""); fetchData(); }
+  };
+
+  const deleteBlock = async (date: string) => {
+    if (confirm("Remove all restrictions for this date?")) { await supabase.from("time_blocks").delete().eq("blocked_date", date); fetchData(); }
+  };
+
+  // ── Admin Actions ────────────────────────────────────────────────────────────
+  const handleAddAdmin = async (e: React.FormEvent) => {
+    e.preventDefault(); setNewAdminLoading(true); setNewAdminError(""); setNewAdminSuccess("");
+    try {
+      const { createClient } = await import("@supabase/supabase-js");
+      const tmp = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL || "", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "", { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+      const { data, error } = await tmp.auth.signUp({ email: newAdminEmail, password: newAdminPassword });
+      if (error) throw error;
+      setNewAdminSuccess(`✓ Admin created: ${data.user?.email}`);
+      setNewAdminEmail(""); setNewAdminPassword("");
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) fetchAdmins(session.access_token);
+    } catch (err: any) { setNewAdminError(err.message || "Failed"); }
+    finally { setNewAdminLoading(false); }
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newAdminPassword.length < 6) return alert("Min 6 characters");
+    const { error } = await supabase.auth.updateUser({ password: newAdminPassword });
+    if (error) alert(error.message); else { alert("Password updated!"); setNewAdminPassword(""); }
+  };
+
+  const handleDeleteAdmin = async (id: string) => {
+    if (!confirm("Delete this admin?")) return;
+    const { data: { session } } = await supabase.auth.getSession();
+    await fetch("/api/admin/users", { method: "DELETE", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` }, body: JSON.stringify({ id }) });
+    if (session) fetchAdmins(session.access_token);
+  };
+
+  const handleDeactivateAdmin = async (id: string, isDeactivated: boolean) => {
+    if (!confirm(`${isDeactivated ? "Activate" : "Deactivate"} this admin?`)) return;
+    const { data: { session } } = await supabase.auth.getSession();
+    await fetch("/api/admin/users", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` }, body: JSON.stringify({ id, deactivate: !isDeactivated }) });
+    if (session) fetchAdmins(session.access_token);
+  };
+
+  // ── Daysheet Actions ─────────────────────────────────────────────────────────
+  const saveDayEntry = async () => {
+    if (newEntry.amount === undefined || newEntry.amount === null || !newEntry.date || !newEntry.category) {
+      alert("Please fill all required fields.");
+      return;
+    }
+    const payload = { 
+      date: newEntry.date, 
+      type: newEntry.type, 
+      category: newEntry.category, 
+      description: newEntry.description || "", 
+      amount: Number(newEntry.amount) 
+    };
+    try {
+      if (editEntryId) {
+        const { error } = await supabase.from("daysheet").update(payload).eq("id", editEntryId);
+        if (error) throw error;
+        setEditEntryId(null);
+      } else {
+        const { error } = await supabase.from("daysheet").insert(payload);
+        if (error) throw error;
+      }
+      setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" });
+      setShowAddEntry(false);
+      fetchDaysheet();
+    } catch (e: any) {
+      console.error("Save error:", e);
+    }
+  };
+
+  const deleteDayEntry = async (id: string) => {
+    if (confirm("Delete this entry?")) { await supabase.from("daysheet").delete().eq("id", id); fetchDaysheet(); }
+  };
+
+  const startEditEntry = (e: DayEntry) => {
+    setEditEntryId(e.id);
+    setNewEntry({ type: e.type, date: e.date, category: e.category, description: e.description, amount: e.amount });
+    setShowAddEntry(true);
+  };
+
+  // ── Computed / Filtered ───────────────────────────────────────────────────────
+  const stats = useMemo(() => {
+    const total = bookings.length;
+    const pending = bookings.filter(b => b.status === "Pending").length;
+    const completed = bookings.filter(b => b.status === "Completed").length;
+    const todayCount = bookings.filter(b => new Date(b.created_at).toDateString() === new Date().toDateString()).length;
+    return { total, pending, completed, todayCount };
+  }, [bookings]);
+
+  const filteredBookings = useMemo(() => bookings.filter(b => {
+    const matchStatus = filterStatus === "All" || b.status === filterStatus;
+    const matchDate = filterDate === "" || b.preferred_date === filterDate;
+    const sl = searchQuery.toLowerCase();
+    const matchSearch = !searchQuery || (b.full_name?.toLowerCase().includes(sl)) || (b.phone_number?.includes(searchQuery));
+    return matchStatus && matchDate && matchSearch;
+  }), [bookings, filterStatus, filterDate, searchQuery]);
+
+  const filteredEntries = useMemo(() => {
+    let entries = [...dayEntries];
+    const rangeStart = dsFilterRange === "today" ? today() : dsFilterRange === "15" ? nDaysAgo(15) : dsFilterRange === "30" ? nDaysAgo(30) : null;
+    if (rangeStart) entries = entries.filter(e => e.date >= rangeStart);
+    if (dsFilterDate) entries = entries.filter(e => e.date === dsFilterDate);
+    if (dsFilterType !== "all") entries = entries.filter(e => e.type === dsFilterType);
+    if (dsSearch) entries = entries.filter(e => e.description.toLowerCase().includes(dsSearch.toLowerCase()) || e.category.toLowerCase().includes(dsSearch.toLowerCase()));
+    return entries;
+  }, [dayEntries, dsFilterRange, dsFilterDate, dsFilterType, dsSearch]);
+
+  const dsStats = useMemo(() => {
+    const income = filteredEntries.filter(e => e.type === "income").reduce((s, e) => s + e.amount, 0);
+    const expense = filteredEntries.filter(e => e.type === "expense").reduce((s, e) => s + e.amount, 0);
+    return { income, expense, profit: income - expense };
+  }, [filteredEntries]);
+
+  const groupedBlocks = useMemo(() => Object.values(
+    timeBlocks.reduce((acc: any, block: any) => {
+      if (!acc[block.blocked_date]) acc[block.blocked_date] = { date: block.blocked_date, slots: [], reason: block.reason };
+      acc[block.blocked_date].slots.push(block.blocked_time_slot);
+      return acc;
+    }, {})
+  ) as any[], [timeBlocks]);
+
+  // ══════════════════════════════════════════════════════════════════════════════
+  // Loading
+  if (loadingAuth) return (
+    <div className="flex items-center justify-center min-h-screen" style={{ background: "#0A0A0A" }}>
+      <div className="flex flex-col items-center gap-4">
+        <div className="w-8 h-8 rounded-full border-2 border-white/10 border-t-white animate-spin" />
+        <p className="text-white/40 text-xs font-mono tracking-widest uppercase">Initializing</p>
       </div>
     </div>
   );
 
+  // ── LOGIN PAGE ────────────────────────────────────────────────────────────────
   if (!session) {
     return (
-      <div className="flex items-center justify-center min-h-screen bg-[#F8F9FA] relative overflow-hidden">
-        {/* Decorative background elements */}
-        <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-purple-100/50 rounded-full blur-[120px] -mr-64 -mt-64" />
-        <div className="absolute bottom-0 left-0 w-[500px] h-[500px] bg-indigo-100/30 rounded-full blur-[120px] -ml-64 -mb-64" />
+      <div className="min-h-screen flex items-center justify-center" style={{ background: "#0A0A0A", fontFamily: "'DM Mono', 'JetBrains Mono', monospace" }}>
+        <style>{`@import url('https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=DM+Sans:wght@300;400;500;700&display=swap');`}</style>
 
-        <div className="w-full max-w-md relative z-10 px-6">
-          <div className="text-center mb-10">
-            <div className="inline-block p-4 bg-purple-50 rounded-3xl mb-6 shadow-inner">
-              <LayoutDashboard size={32} className="text-[#7B2FBE]" />
+        <div className="absolute inset-0 overflow-hidden">
+          <div className="absolute top-1/4 left-1/4 w-96 h-96 rounded-full opacity-5" style={{ background: "radial-gradient(circle, #7c3aed, transparent)" }} />
+          <div className="absolute bottom-1/4 right-1/4 w-64 h-64 rounded-full opacity-5" style={{ background: "radial-gradient(circle, #059669, transparent)" }} />
+        </div>
+
+        <div className="w-full max-w-sm px-6 relative z-10">
+          <div className="mb-12">
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-1 h-8 bg-violet-500 rounded-full" />
+              <span className="text-white font-mono text-sm tracking-[0.3em] uppercase opacity-60">PCFIX</span>
             </div>
-            <h1 className="text-3xl font-black text-gray-900 tracking-tight">Admin Console</h1>
-            <p className="text-gray-400 text-sm font-medium mt-1">
-              {isRecovering ? "Security Recovery Protocol" : "Secure Authentication Protocol"}
-            </p>
+            <h1 className="text-3xl font-light text-white tracking-tight">Admin Console</h1>
+            <p className="text-white/30 text-xs mt-1 font-mono">{isRecovering ? "_ recovery protocol" : "_ authenticated access"}</p>
           </div>
 
-          <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="bg-white/80 backdrop-blur-xl rounded-[2rem] border border-white shadow-2xl shadow-purple-100/50 p-10"
-          >
-            {!isRecovering ? (
-              <form onSubmit={handleLogin} className="space-y-6">
-                <div>
-                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">Account Email</label>
-                  <input
-                    type="email" required value={email} onChange={e => setEmail(e.target.value)}
-                    className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all shadow-inner"
-                    placeholder="Enter Email"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">Pass-Key</label>
-                  <input
-                    type="password" required value={password} onChange={e => setPassword(e.target.value)}
-                    className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all shadow-inner"
-                    placeholder="••••••••"
-                  />
-                </div>
-                <button
-                  type="submit" disabled={loading}
-                  className="w-full py-4.5 bg-gray-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-black transition-all hover:shadow-2xl active:scale-[0.98] disabled:opacity-50"
-                >
-                  {loading ? "Authenticating..." : "Login"}
-                </button>
-                <div className="text-center">
-                  <button 
-                    type="button" 
-                    onClick={() => setIsRecovering(true)}
-                    className="text-[10px] font-black text-[#7B2FBE] uppercase tracking-widest hover:underline"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="space-y-6">
-                {recoverySuccess ? (
-                  <div className="text-center py-6">
-                    <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-4">
-                      <CheckCircle className="text-green-500" size={32} />
-                    </div>
-                    <p className="text-sm font-black text-gray-900 uppercase tracking-widest">Key Updated Successfully</p>
-                    <p className="text-[10px] text-gray-400 font-bold mt-2">Redirecting to login...</p>
-                  </div>
-                ) : recoveryStep === 1 ? (
-                  <form onSubmit={handleSendRecoveryOTP} className="space-y-6">
-                    <div>
-                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">Recovery Email</label>
-                      <input
-                        type="email" required value={recoveryEmail} onChange={e => setRecoveryEmail(e.target.value)}
-                        className="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-4 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all"
-                        placeholder="Enter your email"
-                      />
-                    </div>
-                    {recoveryError && <p className="text-[10px] text-red-500 font-black uppercase ml-1">{recoveryError}</p>}
-                    <button
-                      type="submit" disabled={recoveryLoading}
-                      className="w-full py-4.5 bg-[#7B2FBE] text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-[#6a28a5] transition-all hover:shadow-2xl active:scale-[0.98] disabled:opacity-50"
-                    >
-                      {recoveryLoading ? "Processing..." : "Send Reset Code"}
-                    </button>
-                    <button 
-                      type="button" onClick={() => setIsRecovering(false)}
-                      className="w-full text-[10px] font-black text-gray-400 uppercase tracking-widest hover:text-gray-600"
-                    >
-                      Back to Login
-                    </button>
-                  </form>
-                ) : (
-                  <form onSubmit={handleVerifyAndReset} className="space-y-6">
-                    <div className="bg-purple-50 p-4 rounded-2xl border border-purple-100 mb-2">
-                      <p className="text-[10px] text-[#7B2FBE] font-black uppercase tracking-widest leading-relaxed">
-                        Enter the 6-digit code sent to your email and your new password.
-                      </p>
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">OTP Code</label>
-                      <input
-                        type="text" required value={recoveryOTP} onChange={e => setRecoveryOTP(e.target.value)}
-                        className="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-4 text-center text-lg font-black tracking-[0.5em] focus:outline-none focus:border-[#7B2FBE] transition-all"
-                        placeholder="000000"
-                        maxLength={6}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2.5 ml-1">New Pass-Key</label>
-                      <input
-                        type="password" required minLength={6} value={recoveryNewPassword} onChange={e => setRecoveryNewPassword(e.target.value)}
-                        className="w-full bg-gray-50 border border-gray-100 rounded-2xl px-6 py-4 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all"
-                        placeholder="Min 6 characters"
-                      />
-                    </div>
-                    {recoveryError && <p className="text-[10px] text-red-500 font-black uppercase ml-1">{recoveryError}</p>}
-                    <button
-                      type="submit" disabled={recoveryLoading}
-                      className="w-full py-4.5 bg-[#7B2FBE] text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-[#6a28a5] transition-all hover:shadow-2xl active:scale-[0.98] disabled:opacity-50"
-                    >
-                      {recoveryLoading ? "Verifying..." : "Confirm Reset"}
-                    </button>
-                    <button 
-                      type="button" onClick={() => setRecoveryStep(1)}
-                      className="w-full text-[10px] font-black text-gray-400 uppercase tracking-widest hover:text-gray-600"
-                    >
-                      Resend Code?
-                    </button>
-                  </form>
-                )}
+          {!isRecovering ? (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="text-white/30 text-[10px] font-mono tracking-widest uppercase block mb-2">Email</label>
+                <input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="admin@pcfix.com"
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm font-mono focus:outline-none focus:border-violet-500/50 focus:bg-white/8 transition-all placeholder:text-white/20" />
               </div>
-            )}
-          </motion.div>
-          
-          <p className="text-center mt-8 text-xs text-gray-400 font-medium tracking-wide">
-            &copy; {new Date().getFullYear()} PCFIX IT Solutions. Authorized Personnel Only.
-          </p>
+              <div>
+                <label className="text-white/30 text-[10px] font-mono tracking-widest uppercase block mb-2">Password</label>
+                <input type="password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••"
+                  className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm font-mono focus:outline-none focus:border-violet-500/50 focus:bg-white/8 transition-all placeholder:text-white/20" />
+              </div>
+              <button type="submit" disabled={loadingAuth}
+                className="w-full mt-2 py-3 bg-violet-600 hover:bg-violet-500 text-white text-xs font-mono tracking-[0.2em] uppercase rounded-xl transition-all disabled:opacity-40 active:scale-[0.98]">
+                {loadingAuth ? "Authenticating..." : "Login →"}
+              </button>
+              <button type="button" onClick={() => setIsRecovering(true)}
+                className="w-full text-white/30 hover:text-white/60 text-[10px] font-mono tracking-widest uppercase transition-all mt-2">
+                Forgot Password
+              </button>
+            </form>
+          ) : (
+            <div className="space-y-4">
+              {recoverySuccess ? (
+                <div className="text-center py-8">
+                  <div className="text-emerald-400 text-lg mb-2 font-mono">✓ Password Updated</div>
+                  <p className="text-white/30 text-xs font-mono">Redirecting...</p>
+                </div>
+              ) : recoveryStep === 1 ? (
+                <form onSubmit={handleSendRecoveryOTP} className="space-y-4">
+                  <div>
+                    <label className="text-white/30 text-[10px] font-mono tracking-widest uppercase block mb-2">Recovery Email</label>
+                    <input type="email" required value={recoveryEmail} onChange={e => setRecoveryEmail(e.target.value)} placeholder="your@email.com"
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm font-mono focus:outline-none focus:border-violet-500/50 transition-all placeholder:text-white/20" />
+                  </div>
+                  {recoveryError && <p className="text-red-400 text-[10px] font-mono">{recoveryError}</p>}
+                  <button type="submit" disabled={recoveryLoading}
+                    className="w-full py-3 bg-violet-600 hover:bg-violet-500 text-white text-xs font-mono tracking-[0.2em] uppercase rounded-xl transition-all disabled:opacity-40">
+                    {recoveryLoading ? "Sending..." : "Send Reset Code"}
+                  </button>
+                  <button type="button" onClick={() => setIsRecovering(false)}
+                    className="w-full text-white/30 hover:text-white/60 text-[10px] font-mono tracking-widest uppercase transition-all">
+                    ← Back to Login
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyAndReset} className="space-y-4">
+                  <div className="border border-white/10 rounded-xl p-4 bg-white/5">
+                    <p className="text-white/40 text-[10px] font-mono">OTP sent to {recoveryEmail}. Enter it below with your new password.</p>
+                  </div>
+                  <input type="text" required value={recoveryOTP} onChange={e => setRecoveryOTP(e.target.value)} placeholder="000000" maxLength={6}
+                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-center text-xl font-mono tracking-[0.5em] focus:outline-none focus:border-violet-500/50 transition-all placeholder:text-white/20" />
+                  <input type="password" required minLength={6} value={recoveryNewPassword} onChange={e => setRecoveryNewPassword(e.target.value)} placeholder="New password"
+                    className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm font-mono focus:outline-none focus:border-violet-500/50 transition-all placeholder:text-white/20" />
+                  {recoveryError && <p className="text-red-400 text-[10px] font-mono">{recoveryError}</p>}
+                  <button type="submit" disabled={recoveryLoading}
+                    className="w-full py-3 bg-violet-600 hover:bg-violet-500 text-white text-xs font-mono tracking-[0.2em] uppercase rounded-xl transition-all disabled:opacity-40">
+                    {recoveryLoading ? "Verifying..." : "Confirm Reset"}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+          <p className="text-white/15 text-[10px] font-mono text-center mt-12">© {new Date().getFullYear()} PCFIX IT Solutions</p>
         </div>
       </div>
     );
   }
 
-  const total = bookings.length;
-  const pending = bookings.filter(b => b.status === "Pending").length;
-  const completed = bookings.filter(b => b.status === "Completed").length;
-  const today = bookings.filter(b => new Date(b.created_at).toDateString() === new Date().toDateString()).length;
-  
-  const filteredBookings = bookings.filter(b => {
-    const matchStatus = filterStatus === "All" || b.status === filterStatus;
-    const matchDate = filterDate === "" || b.preferred_date === filterDate;
-    const searchLower = searchQuery.toLowerCase();
-    const matchSearch = searchQuery === "" || 
-      (b.full_name && b.full_name.toLowerCase().includes(searchLower)) || 
-      (b.phone_number && b.phone_number.includes(searchQuery));
-    return matchStatus && matchDate && matchSearch;
-  });
-
-  const statusColors: Record<string, string> = {
-    "Pending": "bg-yellow-100 text-yellow-700",
-    "Confirmed": "bg-blue-100 text-blue-700",
-    "Engineer Assigned": "bg-indigo-100 text-indigo-700",
-    "On The Way": "bg-orange-100 text-orange-700",
-    "Completed": "bg-green-100 text-green-700",
-    "Cancelled": "bg-red-100 text-red-700",
-  };
+  // ── MAIN DASHBOARD ────────────────────────────────────────────────────────────
+  const isMaster = session?.user?.email === "admin@pcfix.com";
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA]">
-      {/* Top Navbar */}
-      <nav className="bg-white/80 backdrop-blur-xl border-b border-gray-100 sticky top-0 z-50">
-        <div className="max-w-[1600px] mx-auto px-6 md:px-10 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="w-10 h-10 rounded-2xl flex items-center justify-center shadow-lg shadow-purple-200" style={{ background: "linear-gradient(135deg, #7B2FBE, #9b4de0)" }}>
-              <LayoutDashboard size={20} className="text-white" />
-            </div>
-            <div>
-              <span className="font-black text-xl tracking-tighter" style={{ fontFamily: "Arial Black, sans-serif", color: "#7B2FBE" }}>PCFIX</span>
-              <p className="text-gray-400 text-[10px] font-black uppercase tracking-[0.2em] leading-none mt-1">Admin Command Center</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-6">
-            <div className="hidden sm:flex flex-col items-end">
-              <p className="text-xs font-black text-gray-900">{session.user.email}</p>
-              <p className="text-[10px] text-[#7B2FBE] font-bold uppercase tracking-wider">Super Admin</p>
-            </div>
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2 text-xs font-black text-red-500 bg-red-50 hover:bg-red-100 px-5 py-3 rounded-xl transition-all active:scale-95"
-            >
-              <LogOut size={16} /> LOGOUT
+    <div className="min-h-screen" style={{ background: "#F4F3F0", fontFamily: "'DM Sans', system-ui, sans-serif" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500;600;700&display=swap');
+        .mono { font-family: 'DM Mono', monospace; }
+        input[type=date]::-webkit-calendar-picker-indicator { opacity: 0.4; }
+        .tab-pill { transition: all 0.2s; }
+      `}</style>
+
+      {/* ── Navigation ── */}
+      <aside className="fixed md:left-0 md:top-0 md:h-full md:w-20 bottom-0 left-0 w-full h-16 md:h-full flex flex-row md:flex-col items-center justify-around md:justify-start py-0 md:py-8 gap-2 md:gap-0 z-50 shadow-2xl md:shadow-none" style={{ background: "#1A1A1A" }}>
+        <div className="hidden md:flex w-10 h-10 rounded-2xl items-center justify-center mb-6" style={{ background: "#7c3aed" }}>
+          <LayoutDashboard size={18} className="text-white" />
+        </div>
+        <div className="flex-1 md:flex-none flex flex-row md:flex-col items-center justify-around md:justify-start w-full md:gap-3">
+          {([
+            { id: "dashboard", icon: BarChart3, label: "Stats" },
+            { id: "daysheet", icon: IndianRupee, label: "Sheet" },
+            ...(isMaster ? [{ id: "security", icon: ShieldCheck, label: "Sec" }] : []),
+          ] as { id: Tab; icon: any; label: string }[]).map(t => (
+            <button key={t.id} onClick={() => setActiveTab(t.id as Tab)}
+              className={`flex-1 md:flex-none md:w-12 md:h-12 w-full h-full flex flex-col items-center justify-center gap-1 transition-all ${activeTab === t.id ? "bg-white/10 text-white" : "text-white/30 hover:text-white/60 hover:bg-white/5"}`}
+              title={t.label}>
+              <t.icon size={18} />
+              <span className="text-[8px] tracking-wide uppercase mono opacity-70">{t.label}</span>
             </button>
-          </div>
+          ))}
         </div>
-      </nav>
+        <button onClick={() => supabase.auth.signOut()} className="md:mt-auto md:w-10 md:h-10 w-12 h-12 flex items-center justify-center text-red-400 hover:bg-red-500/10 transition-all md:mb-2" title="Logout">
+          <LogOut size={16} />
+        </button>
+      </aside>
 
-      <div className="max-w-[1600px] mx-auto px-6 md:px-10 py-10">
-        {/* Page Title */}
-        <div className="mb-12 flex flex-col md:flex-row md:items-center justify-between gap-6">
+      {/* ── Main Content ── */}
+      <main className="md:ml-20 ml-0 min-h-screen pb-20 md:pb-0">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-40 border-b flex flex-col md:flex-row md:items-center justify-between px-4 md:px-10 py-4 md:py-5 gap-3 md:gap-0" style={{ background: "#F4F3F0", borderColor: "#E5E3DF" }}>
           <div>
-            <h1 className="text-3xl font-black text-gray-900 tracking-tight">
-              {showSecurity ? "Security Control Center" : "Dashboard Overview"}
+            <h1 className="text-xl font-semibold text-gray-900 tracking-tight">
+              {activeTab === "dashboard" ? "Bookings Dashboard" : activeTab === "daysheet" ? "Daysheet & Finance" : "Security Control"}
             </h1>
-            <div className="flex items-center gap-4 mt-1">
-              <p className="text-gray-400 text-sm font-medium">
-                {showSecurity ? "Master access and personnel management" : "Real-time metrics and booking management"}
-              </p>
-              {session?.user?.email === 'admin@pcfix.com' && (
-                <button 
-                  onClick={() => setShowSecurity(!showSecurity)}
-                  className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest transition-all ${showSecurity ? 'bg-gray-900 text-white shadow-lg' : 'bg-white text-gray-400 border border-gray-100 hover:border-purple-200 hover:text-purple-600'}`}
-                >
-                  {showSecurity ? <LayoutDashboard size={12} /> : <ShieldCheck size={12} />}
-                  {showSecurity ? 'Back to Dashboard' : 'Security Access'}
-                </button>
-              )}
+            <p className="text-xs text-gray-400 mono mt-0.5">
+              {activeTab === "dashboard" ? `${stats.total} total bookings` : activeTab === "daysheet" ? "Income & expense tracker" : "Master access control"}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 px-3 md:px-4 py-1.5 md:py-2 rounded-xl" style={{ background: "#ECEAE6" }}>
+              <div className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="text-[10px] md:text-xs mono text-gray-500 truncate max-w-[150px] md:max-w-none">{session.user.email}</span>
             </div>
           </div>
-          <div className="hidden md:flex items-center gap-3 bg-white px-4 py-2 rounded-2xl border border-gray-100 shadow-sm">
-            <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse" />
-            <span className="text-[10px] font-black text-gray-500 uppercase tracking-widest">System Live</span>
-          </div>
-        </div>
+        </header>
 
-        {!showSecurity ? <>
-            {/* Stats Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
-              {[
-                { label: "Total Bookings", value: total, icon: Users, color: "from-purple-500 to-[#7B2FBE]", shadow: "shadow-purple-200" },
-                { label: "Pending Tasks", value: pending, icon: AlertCircle, color: "from-amber-400 to-orange-500", shadow: "shadow-orange-100" },
-                { label: "Completed", value: completed, icon: CheckCircle, color: "from-emerald-400 to-green-600", shadow: "shadow-green-100" },
-                { label: "New Today", value: today, icon: Calendar, color: "from-blue-400 to-indigo-600", shadow: "shadow-blue-100" },
-              ].map((stat, i) => (
-                <motion.div 
-                  key={i} 
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: i * 0.1 }}
-                  className="bg-white rounded-[2rem] border border-gray-100 shadow-xl shadow-gray-200/40 p-6 flex items-center gap-6 relative overflow-hidden group hover:-translate-y-1 transition-all"
-                >
-                  <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 bg-gradient-to-br ${stat.color} text-white shadow-lg ${stat.shadow}`}>
-                    <stat.icon size={24} />
-                  </div>
-                  <div className="relative z-10">
-                    <p className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-1">{stat.label}</p>
-                    <p className="text-3xl font-black text-gray-900">{stat.value}</p>
-                  </div>
-<div className="absolute -right-4 -bottom-4 opacity-[0.03] group-hover:scale-110 transition-transform">
-                    <stat.icon size={100} />
-                  </div>
-                </motion.div>
-              ))}
-            </div>
+        <div className="px-4 md:px-10 py-6 md:py-8">
 
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
-          {/* Bookings Card List */}
-          <div className="xl:col-span-2">
-            <div className="bg-white rounded-[2.5rem] border border-gray-100 shadow-xl shadow-gray-200/30 overflow-hidden">
-              {/* Header + Filters */}
-              <div className="p-6 border-b border-gray-100 flex flex-col gap-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-xl font-black text-gray-900">Bookings</h2>
-                    <p className="text-gray-400 text-xs font-bold uppercase tracking-wider mt-0.5">{filteredBookings.length} records</p>
-                  </div>
+          {/* ════════════════ DASHBOARD TAB ════════════════ */}
+          <AnimatePresence mode="wait">
+            {activeTab === "dashboard" && (
+              <motion.div key="dashboard" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                {/* Stats */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6 md:mb-8">
+                  {[
+                    { label: "Total", value: stats.total, color: "#7c3aed", bg: "#f5f3ff" },
+                    { label: "Pending", value: stats.pending, color: "#d97706", bg: "#fffbeb" },
+                    { label: "Completed", value: stats.completed, color: "#059669", bg: "#ecfdf5" },
+                    { label: "Today", value: stats.todayCount, color: "#0284c7", bg: "#f0f9ff" },
+                  ].map((s, i) => (
+                    <div key={i} className="rounded-2xl p-4 md:p-6 border" style={{ background: s.bg, borderColor: "transparent" }}>
+                      <p className="text-[10px] md:text-xs mono uppercase tracking-widest mb-1 md:mb-2" style={{ color: s.color, opacity: 0.7 }}>{s.label}</p>
+                      <p className="text-2xl md:text-4xl font-light" style={{ color: s.color }}>{s.value}</p>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex flex-wrap gap-3">
-                  <div className="relative flex-1 min-w-[160px]">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-                    <input type="text" placeholder="Search name or phone..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 placeholder-gray-400 focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all" />
-                  </div>
-                  <div className="relative">
-                    <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
-                      className="pl-3 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 focus:outline-none focus:border-[#7B2FBE] transition-all" />
-                    {filterDate && (
-                      <button onClick={() => setFilterDate("")}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-red-500 transition-colors p-1"
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
-                  </div>
-                  <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
-                    className="px-4 py-2.5 bg-purple-50 border border-purple-100 rounded-xl text-xs font-black text-[#7B2FBE] focus:outline-none cursor-pointer transition-all">
-                    <option value="All">All Status</option>
-                    <option value="Pending">Pending</option>
-                    <option value="Confirmed">Confirmed</option>
-                    <option value="Engineer Assigned">Engineer Assigned</option>
-                    <option value="On The Way">On The Way</option>
-                    <option value="Completed">Completed</option>
-                    <option value="Cancelled">Cancelled</option>
-                  </select>
-                </div>
-              </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-gray-50/50 border-b border-gray-100">
-                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Customer</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Service & Device</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Schedule</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em]">Status</th>
-                      <th className="px-8 py-5 text-[10px] font-black text-gray-500 uppercase tracking-[0.2em] text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {filteredBookings.map((b) => (
-                      <React.Fragment key={b.id}>
-                        <tr className="hover:bg-purple-50/10 transition-colors group">
-                          <td className="px-8 py-6">
-                            <div className="flex items-center gap-4 min-w-[200px]">
-                              <div className="w-10 h-10 bg-purple-50 rounded-xl flex items-center justify-center font-black text-[#7B2FBE] text-sm flex-shrink-0">
-                                {b.full_name?.charAt(0)}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="font-black text-gray-900 text-sm truncate">{b.full_name}</p>
-                                <p className="text-[11px] text-gray-500 font-bold">{b.phone_number}</p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-8 py-6">
-                            <div className="min-w-[180px]">
-                              <p className="text-sm font-bold text-gray-700 mb-1">{b.service_needed}</p>
-                              <span className="inline-block px-2 py-0.5 bg-purple-50 text-[#7B2FBE] text-[9px] font-black uppercase tracking-wider rounded-md border border-purple-100">
-                                {b.device_type}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="px-8 py-6">
-                            <div className="min-w-[150px]">
-                              {editingBookingId === b.id ? (
-                                <div className="flex flex-col gap-2">
-                                  <input type="date" value={editDate} onChange={e => setEditDate(e.target.value)}
-                                    className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-1.5 text-xs font-bold text-[#7B2FBE] outline-none" />
-                                  <select value={editSlot} onChange={e => setEditSlot(e.target.value)}
-                                    className="bg-gray-50 border border-purple-100 rounded-xl px-3 py-1.5 text-xs font-bold text-[#7B2FBE] outline-none">
-                                    {TIME_SLOTS.filter(s => s !== "ALL").map(s => (<option key={s} value={s}>{s}</option>))}
-                                  </select>
-                                  <div className="flex gap-1">
-                                    <button onClick={() => updateBookingDate(b.id)} className="flex-1 bg-gray-900 text-white px-2 py-1 rounded-lg font-black text-[9px] uppercase tracking-widest hover:bg-black transition-all">Save</button>
-                                    <button onClick={() => setEditingBookingId(null)} className="flex-1 bg-gray-100 text-gray-500 px-2 py-1 rounded-lg font-black text-[9px] uppercase tracking-widest hover:bg-gray-200 transition-all">Cancel</button>
-                                  </div>
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  {/* Bookings Table */}
+                  <div className="lg:col-span-2 rounded-2xl border overflow-hidden" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                    <div className="p-6 border-b" style={{ borderColor: "#F0EEE9" }}>
+                      <div className="flex items-center justify-between mb-4">
+                        <h2 className="font-semibold text-gray-800">Bookings</h2>
+                        <span className="text-xs mono text-gray-400">{filteredBookings.length} records</span>
+                      </div>
+                      <div className="flex gap-3 flex-wrap">
+                        <div className="relative flex-1 min-w-[140px]">
+                          <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 pointer-events-none" />
+                          <input type="text" placeholder="Name or phone…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
+                            className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border outline-none transition-all focus:border-violet-300 text-gray-900" style={{ borderColor: "#E5E3DF", background: "#FAFAF8" }} />
+                        </div>
+                        <div className="relative">
+                          <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
+                            className="px-3 py-2 text-xs rounded-xl border outline-none transition-all focus:border-violet-300 text-gray-900" style={{ borderColor: "#E5E3DF", background: "#FAFAF8" }} />
+                          {filterDate && <button onClick={() => setFilterDate("")} className="absolute -right-1.5 -top-1.5 w-4 h-4 bg-gray-400 rounded-full text-white flex items-center justify-center hover:bg-red-500 transition-all"><X size={8} /></button>}
+                        </div>
+                        <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
+                          className="px-3 py-2 text-xs rounded-xl border outline-none cursor-pointer text-gray-900" style={{ borderColor: "#E5E3DF", background: "#FAFAF8" }}>
+                          {["All", "Pending", "Confirmed", "Engineer Assigned", "On The Way", "Completed", "Cancelled"].map(s => <option key={s}>{s}</option>)}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left">
+                        <thead>
+                          <tr style={{ background: "#FAFAF8" }}>
+                            {["Customer", "Service", "Schedule", "Status", ""].map(h => (
+                              <th key={h} className="px-6 py-3 text-[10px] mono uppercase tracking-widest text-gray-400 font-normal">{h}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredBookings.map(b => {
+                            const sc = STATUS_COLORS[b.status] || { bg: "bg-gray-50", text: "text-gray-600", dot: "bg-gray-400" };
+                            return (
+                              <React.Fragment key={b.id}>
+                                <tr className="border-t group hover:bg-violet-50/30 transition-colors cursor-pointer" style={{ borderColor: "#F0EEE9" }}>
+                                  <td className="px-6 py-4">
+                                    <div className="flex items-center gap-3">
+                                      <div className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-semibold text-violet-700" style={{ background: "#F0EEFF" }}>
+                                        {b.full_name?.charAt(0)}
+                                      </div>
+                                      <div>
+                                        <p className="text-sm font-medium text-gray-800">{b.full_name}</p>
+                                        <p className="text-[10px] mono text-gray-400">{b.phone_number}</p>
+                                      </div>
+                                    </div>
+                                  </td>
+                                  <td className="px-6 py-4">
+                                    <p className="text-xs text-gray-700 font-medium">{b.service_needed}</p>
+                                    <span className="text-[9px] mono px-1.5 py-0.5 rounded-md bg-gray-100 text-gray-500 mt-1 inline-block">{b.device_type}</span>
+                                  </td>
+                                  <td className="px-6 py-4">
+                                    {editingBookingId === b.id ? (
+                                      <div className="flex flex-col gap-1.5">
+                                        <input type="date" value={editDate} onChange={e => setEditDate(e.target.value)} className="text-xs border rounded-lg px-2 py-1 outline-none" style={{ borderColor: "#E5E3DF" }} />
+                                        <select value={editSlot} onChange={e => setEditSlot(e.target.value)} className="text-xs border rounded-lg px-2 py-1 outline-none" style={{ borderColor: "#E5E3DF" }}>
+                                          {TIME_SLOTS.filter(s => s !== "ALL").map(s => <option key={s}>{s}</option>)}
+                                        </select>
+                                        <div className="flex gap-1">
+                                          <button onClick={() => updateBookingDate(b.id)} className="flex-1 bg-gray-900 text-white text-[9px] mono py-1 rounded-lg">Save</button>
+                                          <button onClick={() => setEditingBookingId(null)} className="flex-1 bg-gray-100 text-gray-500 text-[9px] mono py-1 rounded-lg">✕</button>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="flex items-center gap-2">
+                                        <div>
+                                          <p className="text-xs text-gray-700">{b.preferred_date}</p>
+                                          <p className="text-[10px] mono text-gray-400">{b.preferred_time_slot}</p>
+                                        </div>
+                                        <button onClick={() => { setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
+                                          className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-violet-500 transition-all">
+                                          <Edit2 size={11} />
+                                        </button>
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="px-6 py-4">
+                                    <select value={b.status} onChange={e => updateStatus(b.id, e.target.value)}
+                                      className={`text-[9px] mono font-medium px-2.5 py-1.5 rounded-lg border-0 cursor-pointer ${sc.bg} ${sc.text}`}>
+                                      {["Pending", "Confirmed", "Engineer Assigned", "On The Way", "Completed", "Cancelled"].map(s => <option key={s}>{s}</option>)}
+                                    </select>
+                                  </td>
+                                  <td className="px-6 py-4">
+                                    <div className="flex items-center gap-1 justify-end">
+                                      <button onClick={() => setExpandedBookingId(expandedBookingId === b.id ? null : b.id)}
+                                        className={`p-1.5 rounded-lg transition-all ${expandedBookingId === b.id ? "bg-violet-100 text-violet-600" : "text-gray-300 hover:text-violet-500 hover:bg-violet-50"}`}>
+                                        {expandedBookingId === b.id ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                      </button>
+                                      <button onClick={() => handleWhatsApp(b)} className="p-1.5 text-gray-300 hover:text-emerald-500 hover:bg-emerald-50 rounded-lg transition-all">
+                                        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.414 0 .004 5.412 0 12.046c0 2.121.54 4.191 1.566 6.06L0 24l6.104-1.602a11.834 11.834 0 005.937 1.598h.005c6.635 0 12.045-5.411 12.049-12.047a11.82 11.82 0 00-3.483-8.43z" /></svg>
+                                      </button>
+                                      <button onClick={() => deleteBooking(b.id)} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all">
+                                        <Trash2 size={14} />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                                {expandedBookingId === b.id && (
+                                  <tr style={{ background: "#FAFAF8" }}>
+                                    <td colSpan={5} className="px-6 py-4 border-t" style={{ borderColor: "#F0EEE9" }}>
+                                      <div className="grid grid-cols-4 gap-3">
+                                        {[
+                                          { icon: Mail, label: "Email", value: b.email || "—", color: "#0284c7" },
+                                          { icon: MapPin, label: "Address", value: b.address || "—", color: "#d97706" },
+                                          { icon: AlertCircle, label: "Issue", value: b.complaint_description || "—", color: "#7c3aed" },
+                                          { icon: Clock, label: "Pickup", value: b.pickup_needed ? "Requested" : "Walk-in", color: "#059669" },
+                                        ].map(d => (
+                                          <div key={d.label} className="rounded-xl p-4 border" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                                            <div className="flex items-center gap-2 mb-2">
+                                              <d.icon size={12} style={{ color: d.color }} />
+                                              <span className="text-[9px] mono uppercase tracking-widest text-gray-400">{d.label}</span>
+                                            </div>
+                                            <p className="text-xs text-gray-700 font-medium leading-relaxed">{d.value}</p>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                          {filteredBookings.length === 0 && (
+                            <tr><td colSpan={5} className="py-16 text-center">
+                              <Calendar size={24} className="mx-auto text-gray-200 mb-3" />
+                              <p className="text-xs mono text-gray-400 uppercase tracking-widest">No records found</p>
+                            </td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Slot Manager */}
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border p-6" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                      <div className="flex items-center gap-3 mb-6">
+                        <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: "#F5F3FF" }}>
+                          <Clock size={15} className="text-violet-600" />
+                        </div>
+                        <div>
+                          <h2 className="text-sm font-semibold text-gray-800">Block Slots</h2>
+                          <p className="text-[10px] mono text-gray-400">Availability control</p>
+                        </div>
+                      </div>
+                      <form onSubmit={handleAddBlock} className="space-y-4">
+                        <div>
+                          <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Date</label>
+                          <input type="date" required value={blockDate} onChange={e => setBlockDate(e.target.value)} min={today()}
+                            className="w-full border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-violet-300 transition-all" style={{ borderColor: "#E5E3DF" }} />
+                        </div>
+                        <div>
+                          <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-2">Slots</label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {TIME_SLOTS.map(slot => (
+                              <label key={slot} className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-all text-[10px] mono ${selectedSlots.includes(slot) ? "border-violet-300 bg-violet-50 text-violet-700" : "border-gray-100 text-gray-500 hover:border-gray-200"} ${selectedSlots.includes("ALL") && slot !== "ALL" ? "opacity-40 pointer-events-none" : ""}`}>
+                                <input type="checkbox" className="hidden" checked={selectedSlots.includes(slot)}
+                                  onChange={e => {
+                                    if (slot === "ALL") setSelectedSlots(e.target.checked ? ["ALL"] : []);
+                                    else setSelectedSlots(e.target.checked ? [...selectedSlots.filter(s => s !== "ALL"), slot] : selectedSlots.filter(s => s !== slot));
+                                  }} />
+                                <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${selectedSlots.includes(slot) ? "bg-violet-600 border-violet-600" : "border-gray-300"}`}>
+                                  {selectedSlots.includes(slot) && <Check size={8} className="text-white" />}
                                 </div>
-                              ) : (
-                                <div className="flex items-center gap-2">
-                                  <div>
-                                    <p className="text-sm font-bold text-gray-600">{b.preferred_date}</p>
-                                    <p className="text-[10px] text-gray-400 font-bold">{b.preferred_time_slot}</p>
-                                  </div>
-                                  <button onClick={() => { setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
-                                    className="opacity-0 group-hover:opacity-100 text-gray-300 hover:text-[#7B2FBE] transition-all">
-                                    <Calendar size={12} />
+                                <span>{slot === "ALL" ? "Full Day" : slot}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Reason</label>
+                          <input type="text" required value={blockReason} onChange={e => setBlockReason(e.target.value)} placeholder="e.g. Maintenance"
+                            className="w-full border rounded-xl px-3 py-2.5 text-sm outline-none focus:border-violet-300 transition-all" style={{ borderColor: "#E5E3DF" }} />
+                        </div>
+                        <div className="flex gap-2">
+                          <button type="submit" className={`flex-1 py-2.5 rounded-xl text-xs mono uppercase tracking-widest text-white transition-all ${editingBlockDate ? "bg-violet-600 hover:bg-violet-500" : "bg-gray-900 hover:bg-black"}`}>
+                            {editingBlockDate ? "Update" : "Apply Block"}
+                          </button>
+                          {editingBlockDate && (
+                            <button type="button" onClick={() => { setEditingBlockDate(null); setBlockDate(""); setSelectedSlots([]); setBlockReason(""); }}
+                              className="flex-1 py-2.5 rounded-xl text-xs mono uppercase tracking-widest bg-gray-100 text-gray-500 hover:bg-gray-200 transition-all">
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </form>
+                    </div>
+
+                    {/* Active Blocks */}
+                    <div className="rounded-2xl border p-5" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                      <h3 className="text-[10px] mono uppercase tracking-widest text-gray-400 mb-4 flex items-center gap-2">
+                        <div className="w-1.5 h-1.5 rounded-full bg-red-400" /> Active Restrictions
+                      </h3>
+                      <div className="space-y-2">
+                        {groupedBlocks.length === 0 && (
+                          <p className="text-[10px] mono text-gray-300 text-center py-4">No active blocks</p>
+                        )}
+                        {groupedBlocks.map((g: any) => (
+                          <div key={g.date} className={`flex items-center justify-between p-3 rounded-xl border transition-all ${editingBlockDate === g.date ? "border-violet-300 bg-violet-50" : "border-gray-100 hover:border-gray-200"}`}>
+                            <div>
+                              <p className="text-xs font-medium text-gray-800">{g.date}</p>
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {g.slots.map((s: string) => <span key={s} className="text-[8px] mono bg-violet-100 text-violet-600 px-1.5 py-0.5 rounded-md">{s}</span>)}
+                              </div>
+                              <p className="text-[9px] mono text-gray-400 mt-0.5">{g.reason}</p>
+                            </div>
+                            <div className="flex gap-1 ml-2">
+                              <button onClick={() => { setEditingBlockDate(g.date); setBlockDate(g.date); setSelectedSlots(g.slots); setBlockReason(g.reason); }}
+                                className="p-1.5 text-gray-300 hover:text-violet-500 hover:bg-violet-50 rounded-lg transition-all">
+                                <Edit2 size={12} />
+                              </button>
+                              <button onClick={() => deleteBlock(g.date)} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all">
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {/* ════════════════ DAYSHEET TAB ════════════════ */}
+            {activeTab === "daysheet" && (
+              <motion.div key="daysheet" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                {/* Summary Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                  <div className="rounded-2xl p-5 md:p-6" style={{ background: "#ECFDF5", border: "1px solid #A7F3D0" }}>
+                    <div className="flex items-center gap-2 mb-2 md:mb-3">
+                      <TrendingUp size={14} className="text-emerald-600" />
+                      <p className="text-[10px] mono uppercase tracking-widest text-emerald-600">Total Income</p>
+                    </div>
+                    <p className="text-2xl md:text-3xl font-light text-emerald-700">{fmt(dsStats.income)}</p>
+                  </div>
+                  <div className="rounded-2xl p-5 md:p-6" style={{ background: "#FEF2F2", border: "1px solid #FECACA" }}>
+                    <div className="flex items-center gap-2 mb-2 md:mb-3">
+                      <TrendingDown size={14} className="text-red-600" />
+                      <p className="text-[10px] mono uppercase tracking-widest text-red-600">Total Expense</p>
+                    </div>
+                    <p className="text-2xl md:text-3xl font-light text-red-700">{fmt(dsStats.expense)}</p>
+                  </div>
+                  <div className={`rounded-2xl p-5 md:p-6 ${dsStats.profit >= 0 ? "bg-violet-50" : "bg-amber-50"}`} style={{ border: `1px solid ${dsStats.profit >= 0 ? "#DDD6FE" : "#FDE68A"}` }}>
+                    <div className="flex items-center gap-2 mb-2 md:mb-3">
+                      <Wallet size={14} style={{ color: dsStats.profit >= 0 ? "#7c3aed" : "#d97706" }} />
+                      <p className="text-[10px] mono uppercase tracking-widest" style={{ color: dsStats.profit >= 0 ? "#7c3aed" : "#d97706" }}>Net Profit</p>
+                    </div>
+                    <p className="text-2xl md:text-3xl font-light" style={{ color: dsStats.profit >= 0 ? "#6d28d9" : "#b45309" }}>
+                      {dsStats.profit < 0 ? "-" : "+"}{fmt(Math.abs(dsStats.profit))}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Filters + Add */}
+                <div className="rounded-2xl border p-5 mb-4" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    {/* Range Pills */}
+                    <div className="flex items-center gap-1 p-1 rounded-xl" style={{ background: "#F4F3F0" }}>
+                      {(["today", "15", "30", "all"] as const).map(r => (
+                        <button key={r} onClick={() => { setDsFilterRange(r); setDsFilterDate(""); }}
+                          className={`px-3 py-1.5 rounded-lg text-[10px] mono uppercase tracking-wider transition-all ${dsFilterRange === r ? "bg-white text-gray-800 shadow-sm" : "text-gray-400 hover:text-gray-600"}`}>
+                          {r === "today" ? "Today" : r === "15" ? "15 Days" : r === "30" ? "30 Days" : "All Time"}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Type Filter */}
+                    <div className="flex items-center gap-1 p-1 rounded-xl" style={{ background: "#F4F3F0" }}>
+                      {(["all", "income", "expense"] as const).map(t => (
+                        <button key={t} onClick={() => setDsFilterType(t)}
+                          className={`px-3 py-1.5 rounded-lg text-[10px] mono uppercase tracking-wider transition-all ${dsFilterType === t ? `bg-white shadow-sm ${t === "income" ? "text-emerald-700" : t === "expense" ? "text-red-700" : "text-gray-800"}` : "text-gray-400 hover:text-gray-600"}`}>
+                          {t}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative">
+                      <input type="date" value={dsFilterDate} onChange={e => { setDsFilterDate(e.target.value); setDsFilterRange("all"); }}
+                        className="px-3 py-2 text-xs rounded-xl border outline-none transition-all focus:border-violet-300 text-gray-900" style={{ borderColor: "#E5E3DF", background: "#FAFAF8" }} />
+                      {dsFilterDate && <button onClick={() => setDsFilterDate("")} className="absolute -right-1.5 -top-1.5 w-4 h-4 bg-gray-400 rounded-full text-white flex items-center justify-center"><X size={8} /></button>}
+                    </div>
+
+                    <div className="relative flex-1 min-w-[160px]">
+                      <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-300 pointer-events-none" />
+                      <input type="text" placeholder="Search entries…" value={dsSearch} onChange={e => setDsSearch(e.target.value)}
+                        className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border outline-none transition-all focus:border-violet-300 text-gray-900" style={{ borderColor: "#E5E3DF", background: "#FAFAF8" }} />
+                    </div>
+
+                    <button onClick={() => { setShowAddEntry(true); setEditEntryId(null); setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" }); }}
+                      className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs mono uppercase tracking-widest text-white transition-all bg-gray-900 hover:bg-black">
+                      <Plus size={13} /> Add Entry
+                    </button>
+                  </div>
+                </div>
+
+                {/* Add/Edit Form */}
+                <AnimatePresence>
+                  {showAddEntry && (
+                    <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}
+                      className="rounded-2xl border overflow-hidden mb-4" style={{ background: "#FAFAF8", borderColor: "#E5E3DF" }}>
+                      <div className="p-6">
+                        <div className="flex items-center justify-between mb-5">
+                          <h3 className="text-sm font-semibold text-gray-800">{editEntryId ? "Edit Entry" : "New Entry"}</h3>
+                          <button onClick={() => { setShowAddEntry(false); setEditEntryId(null); }} className="text-gray-400 hover:text-gray-600 transition-all"><X size={16} /></button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Type</label>
+                            <div className="flex gap-2">
+                              {(["income", "expense"] as const).map(t => (
+                                <button key={t} type="button" onClick={() => setNewEntry(p => ({ ...p, type: t, category: t === "income" ? "Service Charge" : "Parts Purchase" }))}
+                                  className={`flex-1 py-2 rounded-xl text-[10px] mono uppercase tracking-wider border transition-all ${newEntry.type === t ? t === "income" ? "bg-emerald-600 text-white border-emerald-600" : "bg-red-600 text-white border-red-600" : "border-gray-200 text-gray-500 hover:border-gray-300"}`}>
+                                  {t}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Date</label>
+                            <input type="date" value={newEntry.date} onChange={e => setNewEntry(p => ({ ...p, date: e.target.value }))}
+                              className="w-full border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
+                          </div>
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Category</label>
+                            <select value={newEntry.category} onChange={e => setNewEntry(p => ({ ...p, category: e.target.value }))}
+                              className="w-full border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all cursor-pointer text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }}>
+                              {(newEntry.type === "income" ? INCOME_CATS : EXPENSE_CATS).map(c => <option key={c}>{c}</option>)}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Description</label>
+                            <input type="text" value={newEntry.description} onChange={e => setNewEntry(p => ({ ...p, description: e.target.value }))} placeholder="Notes (optional)"
+                              className="w-full border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
+                          </div>
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Amount (₹)</label>
+                            <div className="flex gap-2">
+                              <input type="number" min="0" value={newEntry.amount === 0 ? "" : newEntry.amount} onChange={e => setNewEntry(p => ({ ...p, amount: Number(e.target.value) }))} placeholder="0"
+                                className="flex-1 border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all w-full text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
+                              <button onClick={saveDayEntry}
+                                className="px-4 py-2 rounded-xl text-xs mono uppercase tracking-widest text-white bg-gray-900 hover:bg-black transition-all whitespace-nowrap">
+                                {editEntryId ? "Save" : "Add"}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Entries Table */}
+                <div className="rounded-2xl border overflow-hidden" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                  <div className="flex items-center justify-between px-6 py-4 border-b" style={{ borderColor: "#F0EEE9" }}>
+                    <span className="text-xs mono text-gray-400">{filteredEntries.length} entries</span>
+                  </div>
+                  <table className="w-full text-left">
+                    <thead>
+                      <tr style={{ background: "#FAFAF8" }}>
+                        {["Date", "Type", "Category", "Description", "Amount", ""].map(h => (
+                          <th key={h} className="px-6 py-3 text-[10px] mono uppercase tracking-widest text-gray-400 font-normal">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredEntries.map(e => (
+                        <tr key={e.id} className="entry-row border-t hover:bg-gray-50/50 transition-colors group" style={{ borderColor: "#F0EEE9" }}>
+                          <td className="px-6 py-4 text-xs mono text-gray-500">{e.date}</td>
+                          <td className="px-6 py-4">
+                            <span className={`text-[9px] mono uppercase tracking-widest px-2 py-1 rounded-lg font-medium ${e.type === "income" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>
+                              {e.type}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4 text-xs text-gray-600">{e.category}</td>
+                          <td className="px-6 py-4 text-xs text-gray-500">{e.description || <span className="text-gray-300">—</span>}</td>
+                          <td className="px-6 py-4">
+                            <span className={`text-sm font-semibold ${e.type === "income" ? "text-emerald-700" : "text-red-700"}`}>
+                              {e.type === "income" ? "+" : "-"}{fmt(e.amount)}
+                            </span>
+                          </td>
+                          <td className="px-6 py-4">
+                            <div className="entry-actions flex items-center gap-1 justify-end">
+                              <button onClick={() => startEditEntry(e)} className="p-1.5 text-gray-300 hover:text-violet-500 hover:bg-violet-50 rounded-lg transition-all"><Edit2 size={12} /></button>
+                              <button onClick={() => deleteDayEntry(e.id)} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"><Trash2 size={12} /></button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                      {filteredEntries.length === 0 && (
+                        <tr><td colSpan={6} className="py-16 text-center">
+                          <FileText size={24} className="mx-auto text-gray-200 mb-3" />
+                          <p className="text-xs mono text-gray-400 uppercase tracking-widest">No entries found</p>
+                          <button onClick={() => setShowAddEntry(true)} className="mt-4 text-[10px] mono text-violet-500 uppercase tracking-widest hover:underline">Add your first entry</button>
+                        </td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </motion.div>
+            )}
+
+            {/* ════════════════ SECURITY TAB ════════════════ */}
+            {activeTab === "security" && isMaster && (
+              <motion.div key="security" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <div className="space-y-5">
+                    {/* Change Password */}
+                    <div className="rounded-2xl border p-6" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                      <h3 className="text-sm font-semibold text-gray-800 mb-5 flex items-center gap-2">
+                        <div className="w-1 h-4 bg-violet-500 rounded-full" /> Update My Password
+                      </h3>
+                      <form onSubmit={handleChangeOwnPassword} className="space-y-3">
+                        <input type="password" required minLength={6} value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)} placeholder="New password (min 6 chars)"
+                          className="w-full border rounded-xl px-4 py-3 text-sm outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF" }} />
+                        <button type="submit" className="w-full py-3 bg-gray-900 hover:bg-black text-white text-xs mono uppercase tracking-widest rounded-xl transition-all">Save Password</button>
+                      </form>
+                    </div>
+
+                    {/* Create Admin */}
+                    <div className="rounded-2xl border p-6" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                      <h3 className="text-sm font-semibold text-gray-800 mb-5 flex items-center gap-2">
+                        <div className="w-1 h-4 bg-violet-500 rounded-full" /> Create Sub-Admin
+                      </h3>
+                      <form onSubmit={handleAddAdmin} className="space-y-3">
+                        <input type="email" required value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)} placeholder="Email address"
+                          className="w-full border rounded-xl px-4 py-3 text-sm outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF" }} />
+                        <div className="relative">
+                          <input type={showNewPassword ? "text" : "password"} required minLength={6} value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)} placeholder="Password"
+                            className="w-full border rounded-xl px-4 py-3 pr-10 text-sm outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF" }} />
+                          <button type="button" onClick={() => setShowNewPassword(!showNewPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-300 hover:text-gray-600 transition-all">
+                            {showNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          </button>
+                        </div>
+                        {newAdminError && <p className="text-xs text-red-500 mono">{newAdminError}</p>}
+                        {newAdminSuccess && <p className="text-xs text-emerald-600 mono">{newAdminSuccess}</p>}
+                        <button type="submit" disabled={newAdminLoading}
+                          className="w-full py-3 bg-violet-600 hover:bg-violet-500 text-white text-xs mono uppercase tracking-widest rounded-xl transition-all disabled:opacity-50">
+                          {newAdminLoading ? "Creating..." : "Authorize Admin"}
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+
+                  {/* Admin List */}
+                  <div className="rounded-2xl border overflow-hidden" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
+                    <div className="px-6 py-5 border-b flex items-center gap-2" style={{ borderColor: "#F0EEE9" }}>
+                      <Users size={14} className="text-violet-600" />
+                      <h3 className="text-sm font-semibold text-gray-800">Authorized Personnel</h3>
+                    </div>
+                    {loadingAdmins ? (
+                      <div className="p-10 text-center">
+                        <div className="w-6 h-6 border-2 border-violet-200 border-t-violet-600 rounded-full animate-spin mx-auto mb-3" />
+                        <p className="text-[10px] mono text-gray-400 uppercase tracking-widest">Loading...</p>
+                      </div>
+                    ) : (
+                      <div className="divide-y" style={{ borderColor: "#F0EEE9" }}>
+                        {adminsList.map(admin => {
+                          const isMe = session?.user?.id === admin.id;
+                          const isDeactivated = admin.banned_until != null;
+                          return (
+                            <div key={admin.id} className={`px-6 py-4 flex items-center justify-between ${isDeactivated ? "bg-red-50/30" : "hover:bg-gray-50/50"} transition-colors`}>
+                              <div>
+                                <div className="flex items-center gap-2 mb-1">
+                                  <p className="text-sm font-medium text-gray-800">{admin.email}</p>
+                                  {isMe && <span className="text-[8px] mono bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-lg uppercase tracking-wider">You</span>}
+                                  {isDeactivated && <span className="text-[8px] mono bg-red-100 text-red-700 px-2 py-0.5 rounded-lg uppercase tracking-wider">Revoked</span>}
+                                </div>
+                                <p className="text-[10px] mono text-gray-400">Since {new Date(admin.created_at).toLocaleDateString()}</p>
+                              </div>
+                              {!isMe && (
+                                <div className="flex gap-2">
+                                  <button onClick={() => handleDeactivateAdmin(admin.id, isDeactivated)}
+                                    className={`text-[9px] mono px-3 py-1.5 rounded-lg uppercase tracking-widest transition-all ${isDeactivated ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200" : "bg-amber-100 text-amber-700 hover:bg-amber-200"}`}>
+                                    {isDeactivated ? "Restore" : "Revoke"}
+                                  </button>
+                                  <button onClick={() => handleDeleteAdmin(admin.id)} className="text-gray-300 hover:text-red-500 transition-all p-1.5 hover:bg-red-50 rounded-lg">
+                                    <Trash2 size={13} />
                                   </button>
                                 </div>
                               )}
                             </div>
-                          </td>
-                          <td className="px-8 py-6">
-                            <select value={b.status} onChange={(e) => updateStatus(b.id, e.target.value)}
-                              className={`text-[9px] font-black uppercase tracking-[0.1em] px-3 py-2.5 rounded-2xl border-0 focus:outline-none cursor-pointer transition-all ${statusColors[b.status] || "bg-gray-100 text-gray-600"}`}>
-                              <option value="Pending">Pending</option>
-                              <option value="Confirmed">Confirmed</option>
-                              <option value="Engineer Assigned">Assigned</option>
-                              <option value="On The Way">On The Way</option>
-                              <option value="Completed">Done</option>
-                              <option value="Cancelled">Cancelled</option>
-                            </select>
-                          </td>
-                          <td className="px-8 py-6 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button onClick={() => setExpandedBookingId(expandedBookingId === b.id ? null : b.id)}
-                                className={`p-2.5 rounded-xl transition-all active:scale-95 ${expandedBookingId === b.id ? 'bg-[#7B2FBE] text-white' : 'text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50'}`}>
-                                {expandedBookingId === b.id ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                              </button>
-                              <button onClick={() => handleWhatsApp(b)} className="p-2.5 text-gray-400 hover:text-green-500 hover:bg-green-50 rounded-xl transition-all active:scale-95">
-                                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                                  <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.414 0 .004 5.412 0 12.046c0 2.121.54 4.191 1.566 6.06L0 24l6.104-1.602a11.834 11.834 0 005.937 1.598h.005c6.635 0 12.045-5.411 12.049-12.047a11.82 11.82 0 00-3.483-8.43z"/>
-                                </svg>
-                              </button>
-                              <button onClick={() => deleteBooking(b.id)} className="p-2.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-95">
-                                <Trash2 size={16} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                        {expandedBookingId === b.id && (
-                          <tr className="bg-gray-50/50">
-                            <td colSpan={5} className="px-8 py-8 border-t border-gray-100">
-                              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
-                                  <div className="flex items-center gap-3 mb-3">
-                                    <div className="w-8 h-8 bg-blue-50 rounded-lg flex items-center justify-center"><Mail size={14} className="text-blue-500" /></div>
-                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Email Address</h4>
-                                  </div>
-                                  <p className="text-xs font-bold text-gray-900 break-all">{b.email || "Not provided"}</p>
-                                </div>
-                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
-                                  <div className="flex items-center gap-3 mb-3">
-                                    <div className="w-8 h-8 bg-amber-50 rounded-lg flex items-center justify-center"><MapPin size={14} className="text-amber-500" /></div>
-                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Service Location</h4>
-                                  </div>
-                                  <p className="text-xs font-bold text-gray-900 leading-relaxed">{b.address || "Not provided"}</p>
-                                </div>
-                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
-                                  <div className="flex items-center gap-3 mb-3">
-                                    <div className="w-8 h-8 bg-purple-50 rounded-lg flex items-center justify-center"><AlertCircle size={14} className="text-[#7B2FBE]" /></div>
-                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Issue Description</h4>
-                                  </div>
-                                  <p className="text-xs font-bold text-gray-900 leading-relaxed">{b.complaint_description || "No details provided"}</p>
-                                </div>
-                                <div className="bg-white rounded-3xl p-5 border border-gray-100 shadow-sm">
-                                  <div className="flex items-center gap-3 mb-3">
-                                    <div className="w-8 h-8 bg-indigo-50 rounded-lg flex items-center justify-center"><Clock size={14} className="text-indigo-500" /></div>
-                                    <h4 className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Logistics Status</h4>
-                                  </div>
-                                  <div className={`inline-flex items-center px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wide ${b.pickup_needed ? 'bg-amber-50 text-amber-600 border border-amber-200' : 'bg-gray-100 text-gray-500'}`}>
-                                    {b.pickup_needed ? '🚚 Pickup Requested' : 'Store Walk-in'}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    ))}
-                    {filteredBookings.length === 0 && (
-                      <tr>
-                        <td colSpan={5} className="py-24 text-center">
-                          <div className="w-16 h-16 bg-gray-50 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-gray-100 shadow-inner">
-                            <Calendar size={24} className="opacity-20 text-[#7B2FBE]" />
-                          </div>
-                          <p className="font-black uppercase tracking-widest text-[10px] text-gray-400">No matching records found</p>
-                        </td>
-                      </tr>
+                          );
+                        })}
+                      </div>
                     )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
-          {/* Slot Management */}
-          <div className="space-y-8">
-            <div className="bg-white rounded-[2.5rem] border border-gray-100 shadow-xl shadow-gray-200/30 p-10">
-              <div className="flex items-center gap-5 mb-10">
-                <div className="w-14 h-14 bg-purple-50 rounded-2xl flex items-center justify-center shadow-inner">
-                  <Clock size={24} className="text-[#7B2FBE]" />
-                </div>
-                <div>
-                  <h2 className="text-2xl font-black text-gray-900">Block Slots</h2>
-                  <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mt-1">Operational Availability</p>
-                </div>
-              </div>
-
-              <form onSubmit={handleAddBlock} className="space-y-6">
-                <div className="grid grid-cols-1 gap-6">
-                  <div>
-                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Target Date</label>
-                    <input
-                      type="date" required value={blockDate} onChange={e => setBlockDate(e.target.value)}
-                      min={new Date().toISOString().split('T')[0]}
-                      className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-6 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Time Windows (Select Multiple)</label>
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 bg-gray-50/50 p-6 rounded-2xl border border-gray-100">
-                      {TIME_SLOTS.map(slot => (
-                        <label key={slot} className={`flex items-center gap-3 p-3 rounded-xl border transition-all ${selectedSlots.includes("ALL") && slot !== "ALL" ? 'opacity-50 cursor-not-allowed bg-gray-50 border-gray-100' : 'cursor-pointer'} ${selectedSlots.includes(slot) ? 'bg-purple-50 border-purple-200 text-[#7B2FBE]' : 'bg-white border-gray-100 text-gray-500 hover:border-purple-100'}`}>
-                          <input
-                            type="checkbox"
-                            className="hidden"
-                            checked={selectedSlots.includes(slot)}
-                            disabled={selectedSlots.includes("ALL") && slot !== "ALL"}
-                            onChange={(e) => {
-                              if (slot === "ALL") {
-                                setSelectedSlots(e.target.checked ? ["ALL"] : []);
-                              } else {
-                                let newSlots = e.target.checked 
-                                  ? [...selectedSlots.filter(s => s !== "ALL"), slot]
-                                  : selectedSlots.filter(s => s !== slot);
-                                setSelectedSlots(newSlots);
-                              }
-                            }}
-                          />
-                          <div className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${selectedSlots.includes(slot) ? 'bg-[#7B2FBE] border-[#7B2FBE]' : 'border-gray-300'}`}>
-                            {selectedSlots.includes(slot) && <Check size={10} className="text-white" />}
-                          </div>
-                          <span className="text-[10px] font-black uppercase tracking-wider">{slot === "ALL" ? "Full Day" : slot}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-3 ml-1">Reason for Closure</label>
-                    <input
-                      type="text" required value={blockReason} onChange={e => setBlockReason(e.target.value)}
-                      className="w-full bg-gray-50/50 border border-gray-100 rounded-2xl px-6 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] focus:bg-white transition-all"
-                      placeholder="e.g. Maintenance"
-                    />
                   </div>
                 </div>
-                <div className="flex gap-4">
-                  <button type="submit" className={`flex-1 py-4.5 font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] transition-all hover:shadow-2xl active:scale-[0.98] mt-4 ${editingBlockDate ? 'bg-purple-600 text-white' : 'bg-gray-900 text-white'}`}>
-                    {editingBlockDate ? 'Update Restriction' : 'Apply Restriction'}
-                  </button>
-                  {editingBlockDate && (
-                    <button 
-                      type="button" 
-                      onClick={() => {
-                        setEditingBlockDate(null);
-                        setBlockDate("");
-                        setSelectedSlots([]);
-                        setBlockReason("");
-                      }}
-                      className="flex-1 py-4.5 bg-gray-100 text-gray-500 font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-gray-200 transition-all mt-4"
-                    >
-                      Cancel Edit
-                    </button>
-                  )}
-                </div>
-              </form>
-
-              {/* Active Blocks */}
-              <div className="mt-12 pt-10 border-t border-gray-50">
-                <h3 className="text-[10px] font-black text-gray-900 uppercase tracking-[0.2em] mb-8 flex items-center gap-3">
-                  <div className="w-1.5 h-4 bg-red-500 rounded-full" /> Active Restrictions
-                </h3>
-                <div className="space-y-4">
-                  {timeBlocks.length === 0 && (
-                    <div className="text-center py-10 bg-gray-50/50 rounded-3xl border border-dashed border-gray-200">
-                      <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">No active blocks</p>
-                    </div>
-                  )}
-                  {Object.values(timeBlocks.reduce((acc: any, block: any) => {
-                    if (!acc[block.blocked_date]) {
-                      acc[block.blocked_date] = {
-                        date: block.blocked_date,
-                        slots: [],
-                        reason: block.reason
-                      };
-                    }
-                    acc[block.blocked_date].slots.push(block.blocked_time_slot);
-                    return acc;
-                  }, {})).map((group: any) => (
-                    <div key={group.date} className={`flex justify-between items-center bg-white border p-5 rounded-2xl group transition-all ${editingBlockDate === group.date ? 'border-[#7B2FBE] shadow-lg shadow-purple-50' : 'border-gray-100 hover:border-purple-100'}`}>
-                      <div>
-                        <p className="text-sm font-black text-gray-900 mb-2">{group.date}</p>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {group.slots.map((slot: string) => (
-                            <span key={slot} className="text-[9px] text-[#7B2FBE] font-black uppercase tracking-wider bg-purple-50 px-2 py-0.5 rounded-md">{slot}</span>
-                          ))}
-                          <span className="text-[9px] text-gray-400 font-bold uppercase tracking-wider ml-1">· {group.reason}</span>
-                        </div>
-                      </div>
-                      <div className="flex gap-1">
-                        <button 
-                          onClick={() => {
-                            setEditingBlockDate(group.date);
-                            setBlockDate(group.date);
-                            setSelectedSlots(group.slots);
-                            setBlockReason(group.reason);
-                            // Scroll to form
-                            window.scrollTo({ top: 0, behavior: 'smooth' });
-                          }}
-                          className="p-2.5 text-gray-400 hover:text-[#7B2FBE] hover:bg-purple-50 rounded-xl transition-all active:scale-90"
-                        >
-                          <Edit2 size={16} />
-                        </button>
-                        <button onClick={() => deleteBlock(group.date)} className="p-2.5 text-gray-200 hover:text-red-500 hover:bg-red-50 rounded-xl transition-all active:scale-90">
-                          <Trash2 size={16} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
-          </> : session?.user?.email === 'admin@pcfix.com' ? (
-            <motion.div 
-              initial={{ opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              className="bg-white rounded-[2.5rem] border border-gray-100 shadow-xl shadow-gray-200/30 p-10 overflow-hidden"
-            >
-            <div className="flex items-center gap-5 mb-10">
-              <div className="w-14 h-14 rounded-2xl flex items-center justify-center bg-purple-50 shadow-inner">
-                <ShieldCheck size={24} className="text-[#7B2FBE]" />
-              </div>
-              <div>
-                <h2 className="text-2xl font-black text-gray-900">Security & Administration</h2>
-                <p className="text-xs font-bold text-gray-400 uppercase tracking-widest mt-1">Master Access Control · Restricted Section</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
-              {/* Create Admin / Change Password */}
-              <div className="space-y-10">
-                <div className="bg-[#F8F9FA] rounded-[2rem] p-8 border border-gray-100">
-                  <h3 className="text-xs font-black text-gray-900 uppercase tracking-widest mb-6 flex items-center gap-2">
-                    <div className="w-1.5 h-4 bg-[#7B2FBE] rounded-full" /> Update My Password
-                  </h3>
-                  <form onSubmit={handleChangeOwnPassword} className="space-y-4">
-                    <div>
-                      <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 ml-1">New Password</label>
-                      <input
-                        type="password" required minLength={6}
-                        value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)}
-                        placeholder="Enter new secure password"
-                        className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
-                      />
-                    </div>
-                    <button type="submit" className="w-full py-4 bg-gray-900 text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-black hover:shadow-xl transition-all active:scale-[0.98]">
-                      Save
-                    </button>
-                    <p className="text-[9px] text-gray-400 text-center font-bold uppercase tracking-wider">A security alert will be sent to your email.</p>
-                  </form>
-                </div>
-
-                <div className="bg-[#F8F9FA] rounded-[2rem] p-8 border border-gray-100">
-                  <h3 className="text-xs font-black text-gray-900 uppercase tracking-widest mb-6 flex items-center gap-2">
-                    <div className="w-1.5 h-4 bg-[#7B2FBE] rounded-full" /> Create Sub-Admin
-                  </h3>
-                  <form onSubmit={handleAddAdmin} className="space-y-4">
-                    <div>
-                      <input
-                        type="email" required value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)}
-                        placeholder="Enter email"
-                        className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
-                      />
-                    </div>
-                    <div>
-                      <div className="relative">
-                        <input
-                          type={showNewPassword ? "text" : "password"} required minLength={6}
-                          value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)}
-                          placeholder="Enter password"
-                          className="w-full bg-white border border-gray-100 rounded-2xl px-5 py-4 pr-12 text-gray-900 text-sm font-bold focus:outline-none focus:border-[#7B2FBE] transition-all shadow-sm"
-                        />
-                        <button type="button" onClick={() => setShowNewPassword(!showNewPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#7B2FBE] transition-colors">
-                          {showNewPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                        </button>
-                      </div>
-                    </div>
-                    {newAdminError && <p className="text-[10px] text-red-500 font-black uppercase ml-1">{newAdminError}</p>}
-                    {newAdminSuccess && <p className="text-[10px] text-green-600 font-black uppercase ml-1">{newAdminSuccess}</p>}
-                    <button type="submit" disabled={newAdminLoading} className="w-full py-4 bg-[#7B2FBE] text-white font-black rounded-2xl text-[10px] uppercase tracking-[0.2em] hover:bg-[#6a28a5] disabled:opacity-50 transition-all hover:shadow-xl shadow-purple-100 active:scale-[0.98]">
-                      {newAdminLoading ? "Processing..." : "Authorize Admin"}
-                    </button>
-                  </form>
-                </div>
-              </div>
-
-              {/* Admin List */}
-              <div>
-                <h3 className="text-xs font-black text-gray-900 uppercase tracking-widest mb-6 flex items-center gap-3">
-                  <Users size={16} className="text-[#7B2FBE]" /> Authorized Personnel
-                </h3>
-                <div className="bg-white border border-gray-100 rounded-[2rem] overflow-hidden shadow-lg shadow-gray-200/20">
-                  {loadingAdmins ? (
-                    <div className="p-10 text-center">
-                      <div className="w-8 h-8 border-4 border-purple-100 border-t-[#7B2FBE] rounded-full animate-spin mx-auto mb-4" />
-                      <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">Fetching data...</p>
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-gray-50">
-                      {adminsList.map(admin => {
-                        const isMe = session?.user?.id === admin.id;
-                        const isDeactivated = admin.banned_until != null;
-                        return (
-                          <div key={admin.id} className={`p-6 flex items-center justify-between transition-colors ${isDeactivated ? 'bg-red-50/20' : 'hover:bg-gray-50/50'}`}>
-                            <div className="overflow-hidden pr-4">
-                              <div className="flex items-center gap-3 mb-1">
-                                <p className="text-sm font-black text-gray-900 truncate">
-                                  {admin.email}
-                                </p>
-                                <div className="flex gap-2 shrink-0">
-                                  {isMe && <span className="bg-green-100 text-green-700 text-[8px] px-2 py-1 rounded-lg font-black uppercase tracking-wider">You</span>}
-                                  {isDeactivated && <span className="bg-red-100 text-red-700 text-[8px] px-2 py-1 rounded-lg font-black uppercase tracking-wider">Revoked</span>}
-                                </div>
-                              </div>
-                              <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">Access Granted: {new Date(admin.created_at).toLocaleDateString()}</p>
-                            </div>
-                            {!isMe && (
-                              <div className="flex items-center gap-3">
-                                <button 
-                                  onClick={() => handleDeactivateAdmin(admin.id, isDeactivated)}
-                                  className={`text-[9px] px-4 py-2 rounded-xl font-black uppercase tracking-widest transition-all ${isDeactivated ? 'bg-green-100 text-green-700 hover:bg-green-200' : 'bg-amber-100 text-amber-700 hover:bg-amber-200'}`}
-                                >
-                                  {isDeactivated ? 'Restore' : 'Revoke'}
-                                </button>
-                                <button onClick={() => handleDeleteAdmin(admin.id)} className="text-gray-300 hover:text-red-500 transition-all p-2 hover:bg-red-50 rounded-xl">
-                                  <Trash2 size={16} />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        ) : null}
-      </div>
+      </main>
     </div>
   );
 }
