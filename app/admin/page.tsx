@@ -89,7 +89,7 @@ export default function AdminPage() {
   const [dsSearch, setDsSearch] = useState("");
   const [dsFilterType, setDsFilterType] = useState<"all" | "income" | "expense">("all");
   const [showAddEntry, setShowAddEntry] = useState(false);
-  const [newEntry, setNewEntry] = useState<Partial<DayEntry>>({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" });
+  const [newEntry, setNewEntry] = useState<Partial<DayEntry> & { buying_rate?: number; selling_rate?: number }>({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" });
   const [editEntryId, setEditEntryId] = useState<string | null>(null);
 
   // ── Supabase Auth ────────────────────────────────────────────────────────────
@@ -117,7 +117,7 @@ export default function AdminPage() {
   };
 
   const fetchDaysheet = async () => {
-    const { data, error } = await supabase.from("daysheet").select("*").order("date", { ascending: false });
+    const { data, error } = await supabase.from("daysheet").select("*").order("date", { ascending: false }).order("created_at", { ascending: false });
     if (error) {
       console.error("Fetch error:", error);
       return;
@@ -815,7 +815,7 @@ export default function AdminPage() {
                           <h3 className="text-sm font-semibold text-gray-800">{editEntryId ? "Edit Entry" : "New Entry"}</h3>
                           <button onClick={() => { setShowAddEntry(false); setEditEntryId(null); }} className="text-gray-400 hover:text-gray-600 transition-all"><X size={16} /></button>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+                        <div className={`grid grid-cols-1 sm:grid-cols-2 ${newEntry.type === "income" ? "lg:grid-cols-8" : "lg:grid-cols-6"} gap-4`}>
                           <div>
                             <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Type</label>
                             <div className="flex gap-2">
@@ -844,17 +844,55 @@ export default function AdminPage() {
                             <input type="text" value={newEntry.description} onChange={e => setNewEntry(p => ({ ...p, description: e.target.value }))} placeholder="Notes (optional)"
                               className="w-full border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
                           </div>
-                          <div>
-                            <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Amount (₹)</label>
-                            <div className="flex gap-2">
-                              <input type="number" min="0" value={newEntry.amount === 0 ? "" : newEntry.amount} onChange={e => setNewEntry(p => ({ ...p, amount: Number(e.target.value) }))} placeholder="0"
-                                className="flex-1 border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all w-full text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
-                              <button onClick={saveDayEntry}
-                                className="px-4 py-2 rounded-xl text-xs mono uppercase tracking-widest text-white bg-gray-900 hover:bg-black transition-all whitespace-nowrap">
-                                {editEntryId ? "Save" : "Add"}
-                              </button>
+                          
+                          {newEntry.type === "income" ? (
+                            <>
+                              <div>
+                                <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Buy Rate (₹)</label>
+                                <input type="number" min="0" value={newEntry.buying_rate || ""} 
+                                  onChange={e => {
+                                    const br = Number(e.target.value);
+                                    const sr = newEntry.selling_rate || 0;
+                                    setNewEntry(p => ({ ...p, buying_rate: br, amount: sr > 0 ? Math.max(0, sr - br) : 0 }));
+                                  }} placeholder="0"
+                                  className="w-full border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
+                              </div>
+                              <div>
+                                <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Sell Rate (₹)</label>
+                                <input type="number" min="0" value={newEntry.selling_rate || ""} 
+                                  onChange={e => {
+                                    const sr = Number(e.target.value);
+                                    const br = newEntry.buying_rate || 0;
+                                    setNewEntry(p => ({ ...p, selling_rate: sr, amount: sr > 0 ? Math.max(0, sr - br) : sr }));
+                                  }} placeholder="0"
+                                  className="w-full border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
+                              </div>
+                              <div>
+                                <label className="text-[10px] mono uppercase tracking-widest text-emerald-600 font-semibold block mb-1.5">Profit</label>
+                                <div className="flex gap-2">
+                                  <input type="number" min="0" value={newEntry.amount === 0 ? "" : newEntry.amount} 
+                                    onChange={e => setNewEntry(p => ({ ...p, amount: Number(e.target.value), buying_rate: 0, selling_rate: 0 }))} placeholder="0"
+                                    className="flex-1 border rounded-xl px-3 py-2 text-xs outline-none focus:border-emerald-400 transition-all w-full text-emerald-700 bg-emerald-50" style={{ borderColor: "#A7F3D0" }} />
+                                  <button onClick={saveDayEntry}
+                                    className="px-4 py-2 rounded-xl text-xs mono uppercase tracking-widest text-white bg-gray-900 hover:bg-black transition-all whitespace-nowrap">
+                                    {editEntryId ? "Save" : "Add"}
+                                  </button>
+                                </div>
+                              </div>
+                            </>
+                          ) : (
+                            <div>
+                              <label className="text-[10px] mono uppercase tracking-widest text-gray-400 block mb-1.5">Amount (₹)</label>
+                              <div className="flex gap-2">
+                                <input type="number" min="0" value={newEntry.amount === 0 ? "" : newEntry.amount} onChange={e => setNewEntry(p => ({ ...p, amount: Number(e.target.value) }))} placeholder="0"
+                                  className="flex-1 border rounded-xl px-3 py-2 text-xs outline-none focus:border-violet-300 transition-all w-full text-gray-900" style={{ borderColor: "#E5E3DF", background: "#fff" }} />
+                                <button onClick={saveDayEntry}
+                                  className="px-4 py-2 rounded-xl text-xs mono uppercase tracking-widest text-white bg-gray-900 hover:bg-black transition-all whitespace-nowrap">
+                                  {editEntryId ? "Save" : "Add"}
+                                </button>
+                              </div>
                             </div>
-                          </div>
+                          )}
                         </div>
                       </div>
                     </motion.div>
