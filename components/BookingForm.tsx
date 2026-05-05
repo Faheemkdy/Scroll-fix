@@ -11,6 +11,14 @@ const TIME_SLOTS = [
   "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM",
 ];
 
+const parseTime = (slot: string) => {
+  const [time, modifier] = slot.split(" ");
+  let [hours, minutes] = time.split(":").map(Number);
+  if (modifier === "PM" && hours < 12) hours += 12;
+  if (modifier === "AM" && hours === 12) hours = 0;
+  return hours * 60 + minutes;
+};
+
 const DEVICE_TYPES = [
   { value: "Computer", label: "Computer (Desktop/Tower)" },
   { value: "Laptop", label: "Laptop" },
@@ -77,7 +85,18 @@ export default function BookingForm() {
       const bookedSlots = bookings?.map((b: any) => b.preferred_time_slot) || [];
       const adminBlocked = blocks?.map((b: any) => b.blocked_time_slot) || [];
       const unavailable = new Set([...bookedSlots, ...adminBlocked]);
-      setAvailableSlots(TIME_SLOTS.filter((slot) => !unavailable.has(slot)));
+      
+      let filteredSlots = TIME_SLOTS.filter((slot) => !unavailable.has(slot));
+
+      // Filter out past slots if date is today
+      const now = new Date();
+      const todayStr = now.toLocaleDateString('en-CA'); // YYYY-MM-DD
+      if (dateStr === todayStr) {
+        const currentMinutes = now.getHours() * 60 + now.getMinutes();
+        filteredSlots = filteredSlots.filter(slot => parseTime(slot) > currentMinutes);
+      }
+
+      setAvailableSlots(filteredSlots);
 
       if (adminBlocked.length > 0) {
         setBlockReason("Some slots are restricted for maintenance/other reasons.");
@@ -88,7 +107,9 @@ export default function BookingForm() {
   const [minDate, setMinDate] = useState("");
 
   useEffect(() => {
-    setMinDate(new Date().toISOString().split("T")[0]);
+    const today = new Date().toLocaleDateString('en-CA');
+    setMinDate(today);
+    setFormData(prev => ({ ...prev, preferred_date: today }));
   }, []);
 
   const handleChange = (e: any) => {

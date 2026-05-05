@@ -149,7 +149,9 @@ export default function AdminPage() {
   const handleSendRecoveryOTP = async (e: React.FormEvent) => {
     e.preventDefault();
     setRecoveryLoading(true); setRecoveryError("");
-    const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail);
+    const { error } = await supabase.auth.resetPasswordForEmail(recoveryEmail, {
+      redirectTo: `${window.location.origin}/admin`,
+    });
     if (error) setRecoveryError(error.message); else setRecoveryStep(2);
     setRecoveryLoading(false);
   };
@@ -365,8 +367,8 @@ export default function AdminPage() {
           {!isRecovering ? (
             <form onSubmit={handleLogin} className="space-y-4">
               <div>
-                <label className="text-white/30 text-[10px] font-mono tracking-widest uppercase block mb-2">Email</label>
-                <input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="admin@pcfix.com"
+                <label className="text-white/30 text-[10px] font-mono tracking-widest uppercase block mb-2">Enter Email</label>
+                <input type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="Enter your email"
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white text-sm font-mono focus:outline-none focus:border-violet-500/50 focus:bg-white/8 transition-all placeholder:text-white/20" />
               </div>
               <div>
