@@ -172,7 +172,7 @@ export default function Footer() {
         <div className="flex items-center gap-8 text-[11px] font-bold uppercase tracking-widest text-gray-500">
           <a href="/privacy-policy" className="hover:text-[#7B2FBE] transition-colors">Privacy Policy</a>
           <a href="/terms-of-service" className="hover:text-[#7B2FBE] transition-colors">Terms of Service</a>
-          <a href="/refund-policy" className="hover:text-[#7B2FBE] transition-colors">Refund Policy</a>
+          <a href="/admin" className="hover:text-[#7B2FBE] transition-colors opacity-50 hover:opacity-100">Staff Login</a>
         </div>
       </div>
     </footer>

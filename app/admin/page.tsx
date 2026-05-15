@@ -7,8 +7,10 @@ import {
   LogOut, Calendar, Clock, Trash2, LayoutDashboard, CheckCircle,
   AlertCircle, Users, ShieldCheck, Eye, EyeOff, Search, ChevronDown,
   ChevronUp, Mail, MapPin, X, Edit2, Check, IndianRupee, TrendingUp,
-  TrendingDown, FileText, Filter, Plus, Wallet, BarChart3, ChevronRight
+  TrendingDown, FileText, Filter, Plus, Wallet, BarChart3, ChevronRight,
+  Download, AlertTriangle
 } from "lucide-react";
+import * as XLSX from "xlsx";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Tab = "dashboard" | "daysheet" | "security";
@@ -93,6 +95,8 @@ export default function AdminPage() {
   const [showAddEntry, setShowAddEntry] = useState(false);
   const [newEntry, setNewEntry] = useState<Partial<DayEntry> & { buying_rate?: number; selling_rate?: number }>({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" });
   const [editEntryId, setEditEntryId] = useState<string | null>(null);
+  const [batchCleanup, setBatchCleanup] = useState<{ start: string; end: string; isDue: boolean; count: number } | null>(null);
+  const [isProcessingCleanup, setIsProcessingCleanup] = useState(false);
 
   // ── Supabase Auth ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -125,6 +129,84 @@ export default function AdminPage() {
       return;
     }
     setDayEntries(data || []);
+    if (data && data.length > 0) {
+      // Find oldest date
+      const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date));
+      const oldest = sorted[0].date;
+      const oldestDate = new Date(oldest);
+      
+      // Start is 1st of that month
+      const start = new Date(oldestDate.getFullYear(), oldestDate.getMonth(), 1);
+      // End is last day of the 6th month
+      const end = new Date(oldestDate.getFullYear(), oldestDate.getMonth() + 6, 0);
+      
+      const startStr = start.toISOString().split("T")[0];
+      const endStr = end.toISOString().split("T")[0];
+      const isDue = new Date() > end;
+      
+      const batchItems = data.filter(e => e.date >= startStr && e.date <= endStr);
+      
+      if (isDue && batchItems.length > 0) {
+        setBatchCleanup({ start: startStr, end: endStr, isDue, count: batchItems.length });
+      } else {
+        setBatchCleanup(null);
+      }
+    } else {
+      setBatchCleanup(null);
+    }
+  };
+
+  const handleBatchCleanup = async () => {
+    if (!batchCleanup) return;
+    
+    const confirmMsg = `WARNING: This will download ${batchCleanup.count} entries from ${batchCleanup.start} to ${batchCleanup.end} and then PERMANENTLY DELETE them from the system.\n\nProceed?`;
+    
+    if (!confirm(confirmMsg)) return;
+    
+    setIsProcessingCleanup(true);
+    try {
+      // 1. Fetch exact data for export
+      const { data, error: fetchErr } = await supabase
+        .from("daysheet")
+        .select("*")
+        .gte("date", batchCleanup.start)
+        .lte("date", batchCleanup.end)
+        .order("date", { ascending: true });
+        
+      if (fetchErr || !data) throw fetchErr;
+
+      // 2. Generate Excel
+      const worksheet = XLSX.utils.json_to_sheet(data.map(e => ({
+        Date: e.date,
+        Type: e.type.toUpperCase(),
+        Category: e.category,
+        Description: e.description,
+        "Buy Rate": e.buying_rate || 0,
+        "Sell Rate": e.selling_rate || 0,
+        Amount: e.amount,
+        "Created At": new Date(e.created_at).toLocaleString()
+      })));
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Daysheet");
+      XLSX.writeFile(workbook, `Daysheet_Batch_${batchCleanup.start}_to_${batchCleanup.end}.xlsx`);
+
+      // 3. Delete from DB
+      const { error: delErr } = await supabase
+        .from("daysheet")
+        .delete()
+        .gte("date", batchCleanup.start)
+        .lte("date", batchCleanup.end);
+        
+      if (delErr) throw delErr;
+
+      alert("Batch successfully downloaded and deleted.");
+      fetchDaysheet();
+    } catch (err: any) {
+      console.error(err);
+      alert("Error during batch process: " + err.message);
+    } finally {
+      setIsProcessingCleanup(false);
+    }
   };
 
   const fetchAdmins = async (token: string) => {
@@ -904,6 +986,34 @@ export default function AdminPage() {
                     </motion.div>
                   )}
                 </AnimatePresence>
+
+                {/* Batch Cleanup Banner */}
+                {batchCleanup && (
+                  <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
+                    className="mb-6 p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4"
+                    style={{ background: "#FFFBEB", borderColor: "#FEF3C7" }}>
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-600">
+                        <AlertTriangle size={20} />
+                      </div>
+                      <div>
+                        <h4 className="text-sm font-bold text-amber-900">6-Month Cleanup Due</h4>
+                        <p className="text-xs text-amber-700">Data from {batchCleanup.start} to {batchCleanup.end} ({batchCleanup.count} entries) is ready for archival.</p>
+                      </div>
+                    </div>
+                    <button 
+                      onClick={handleBatchCleanup}
+                      disabled={isProcessingCleanup}
+                      className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs mono uppercase tracking-widest transition-all shadow-md shadow-amber-200 disabled:opacity-50">
+                      {isProcessingCleanup ? (
+                        <div className="w-4 h-4 border-2 border-white/30 border-t-white animate-spin rounded-full" />
+                      ) : (
+                        <Download size={14} />
+                      )}
+                      Download & Cleanup
+                    </button>
+                  </motion.div>
+                )}
 
                 {/* Entries Table */}
                 <div className="rounded-2xl border overflow-hidden" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
