@@ -7,14 +7,18 @@ const resend = new Resend(process.env.RESEND_API_KEY || 're_mock_key_for_local_d
 
 export async function POST(req: Request) {
   try {
-    // 1. Basic Security: Check Origin/Referer
+    // 1. Strict Security: Check Origin and Host
     const origin = req.headers.get('origin');
-    const host = req.headers.get('host');
+    const referer = req.headers.get('referer');
     
-    // In production, you'd want to be more strict here
-    // For now, let's just ensure it's not a direct curl request without headers
-    if (!origin && !host?.includes('localhost') && !host?.includes('127.0.0.1')) {
-       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    // In production, we ensure the request MUST come from your authorized domain
+    const allowedOrigins = ['https://pcfix-app.vercel.app', 'http://localhost:3000', 'http://127.0.0.1:3000'];
+    
+    if (!origin || !allowedOrigins.includes(origin)) {
+       // If no origin (like a bot or direct script), double check the referer
+       if (!referer || !allowedOrigins.some(ao => referer.startsWith(ao))) {
+         return NextResponse.json({ error: 'Unauthorized access attempt blocked.' }, { status: 401 });
+       }
     }
 
     const { action, booking, status } = await req.json();

@@ -13,11 +13,12 @@ import FinalCTA from "@/components/FinalCTA";
 import LocationSection from "@/components/LocationSection";
 import Footer from "@/components/Footer";
 import WhatsAppChat from "@/components/WhatsAppChat";
-
+import AdminRedirect from "@/components/AdminRedirect";
 
 export default function Home() {
   return (
     <main className="w-full bg-white overflow-x-hidden">
+      <AdminRedirect />
       <Navbar />
       <Hero3D />
       <StatsBar />
