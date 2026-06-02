@@ -88,8 +88,7 @@ export default function AdminPage() {
 
   // Daysheet state
   const [dayEntries, setDayEntries] = useState<DayEntry[]>([]);
-  const [dsFilterRange, setDsFilterRange] = useState<"all" | "today" | "15" | "30">("30");
-  const [dsFilterDate, setDsFilterDate] = useState("");
+  const [dsFilterMonth, setDsFilterMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [dsSearch, setDsSearch] = useState("");
   const [dsFilterType, setDsFilterType] = useState<"all" | "income" | "expense">("all");
   const [showAddEntry, setShowAddEntry] = useState(false);
@@ -392,13 +391,13 @@ export default function AdminPage() {
 
   const filteredEntries = useMemo(() => {
     let entries = [...dayEntries];
-    const rangeStart = dsFilterRange === "today" ? today() : dsFilterRange === "15" ? nDaysAgo(15) : dsFilterRange === "30" ? nDaysAgo(30) : null;
-    if (rangeStart) entries = entries.filter(e => e.date >= rangeStart);
-    if (dsFilterDate) entries = entries.filter(e => e.date === dsFilterDate);
+    if (dsFilterMonth) {
+      entries = entries.filter(e => e.date.startsWith(dsFilterMonth));
+    }
     if (dsFilterType !== "all") entries = entries.filter(e => e.type === dsFilterType);
     if (dsSearch) entries = entries.filter(e => e.description.toLowerCase().includes(dsSearch.toLowerCase()) || e.category.toLowerCase().includes(dsSearch.toLowerCase()));
     return entries;
-  }, [dayEntries, dsFilterRange, dsFilterDate, dsFilterType, dsSearch]);
+  }, [dayEntries, dsFilterMonth, dsFilterType, dsSearch]);
 
   const dsStats = useMemo(() => {
     const income = filteredEntries.filter(e => e.type === "income").reduce((s, e) => s + e.amount, 0);
@@ -854,16 +853,6 @@ export default function AdminPage() {
                 {/* Filters + Add */}
                 <div className="rounded-2xl border p-5 mb-4" style={{ background: "#fff", borderColor: "#E5E3DF" }}>
                   <div className="flex items-center gap-3 flex-wrap">
-                    {/* Range Pills */}
-                    <div className="flex items-center gap-1 p-1 rounded-xl" style={{ background: "#F4F3F0" }}>
-                      {(["today", "15", "30", "all"] as const).map(r => (
-                        <button key={r} onClick={() => { setDsFilterRange(r); setDsFilterDate(""); }}
-                          className={`px-3 py-1.5 rounded-lg text-[10px] mono uppercase tracking-wider transition-all ${dsFilterRange === r ? "bg-white text-gray-800 shadow-sm" : "text-gray-400 hover:text-gray-600"}`}>
-                          {r === "today" ? "Today" : r === "15" ? "15 Days" : r === "30" ? "30 Days" : "All Time"}
-                        </button>
-                      ))}
-                    </div>
-
                     {/* Type Filter */}
                     <div className="flex items-center gap-1 p-1 rounded-xl" style={{ background: "#F4F3F0" }}>
                       {(["all", "income", "expense"] as const).map(t => (
@@ -875,9 +864,9 @@ export default function AdminPage() {
                     </div>
 
                     <div className="relative">
-                      <input type="date" value={dsFilterDate} onChange={e => { setDsFilterDate(e.target.value); setDsFilterRange("all"); }}
+                      <input type="month" value={dsFilterMonth} onChange={e => setDsFilterMonth(e.target.value)}
                         className="px-3 py-2 text-xs rounded-xl border outline-none transition-all focus:border-violet-300 text-gray-900" style={{ borderColor: "#E5E3DF", background: "#FAFAF8" }} />
-                      {dsFilterDate && <button onClick={() => setDsFilterDate("")} className="absolute -right-1.5 -top-1.5 w-4 h-4 bg-gray-400 rounded-full text-white flex items-center justify-center"><X size={8} /></button>}
+                      {dsFilterMonth && <button onClick={() => setDsFilterMonth("")} className="absolute -right-1.5 -top-1.5 w-4 h-4 bg-gray-400 rounded-full text-white flex items-center justify-center" title="Clear Filter (Show All Time)"><X size={8} /></button>}
                     </div>
 
                     <div className="relative flex-1 min-w-[160px]">
@@ -1020,7 +1009,8 @@ export default function AdminPage() {
                   <div className="flex items-center justify-between px-6 py-4 border-b" style={{ borderColor: "#F0EEE9" }}>
                     <span className="text-xs mono text-gray-400">{filteredEntries.length} entries</span>
                   </div>
-                  <table className="w-full text-left">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left whitespace-nowrap md:whitespace-normal">
                     <thead>
                       <tr style={{ background: "#FAFAF8" }}>
                         {["Date", "Type", "Category", "Description", "Buy/Sell Rate", "Amount", ""].map(h => (
@@ -1068,7 +1058,8 @@ export default function AdminPage() {
                         </td></tr>
                       )}
                     </tbody>
-                  </table>
+                    </table>
+                  </div>
                 </div>
               </motion.div>
             )}
