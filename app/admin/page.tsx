@@ -24,6 +24,7 @@ type DayEntry = {
   created_at: string;
   buying_rate?: number;
   selling_rate?: number;
+  quantity?: number;
 };
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -92,7 +93,7 @@ export default function AdminPage() {
   const [dsSearch, setDsSearch] = useState("");
   const [dsFilterType, setDsFilterType] = useState<"all" | "income" | "expense">("all");
   const [showAddEntry, setShowAddEntry] = useState(false);
-  const [newEntry, setNewEntry] = useState<Partial<DayEntry> & { buying_rate?: number; selling_rate?: number }>({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" });
+  const [newEntry, setNewEntry] = useState<Partial<DayEntry> & { buying_rate?: number; selling_rate?: number; quantity?: number }>({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1 });
   const [editEntryId, setEditEntryId] = useState<string | null>(null);
   const [batchCleanup, setBatchCleanup] = useState<{ start: string; end: string; isDue: boolean; count: number } | null>(null);
   const [isProcessingCleanup, setIsProcessingCleanup] = useState(false);
@@ -203,6 +204,7 @@ export default function AdminPage() {
         Description: e.description,
         "Buy Rate": e.buying_rate || 0,
         "Sell Rate": e.selling_rate || 0,
+        Quantity: e.quantity || 1,
         Amount: e.amount,
         "Created At": new Date(e.created_at).toLocaleString()
       })));
@@ -366,6 +368,7 @@ export default function AdminPage() {
     };
     if (newEntry.buying_rate !== undefined) payload.buying_rate = Number(newEntry.buying_rate);
     if (newEntry.selling_rate !== undefined) payload.selling_rate = Number(newEntry.selling_rate);
+    if (newEntry.quantity !== undefined) payload.quantity = Number(newEntry.quantity);
     try {
       if (editEntryId) {
         const { error } = await supabase.from("daysheet").update(payload).eq("id", editEntryId);
@@ -375,7 +378,7 @@ export default function AdminPage() {
         const { error } = await supabase.from("daysheet").insert(payload);
         if (error) throw error;
       }
-      setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" });
+      setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1 });
       setShowAddEntry(false);
       fetchDaysheet();
     } catch (e: any) {
@@ -389,7 +392,7 @@ export default function AdminPage() {
 
   const startEditEntry = (e: DayEntry) => {
     setEditEntryId(e.id);
-    setNewEntry({ type: e.type, date: e.date, category: e.category, description: e.description, amount: e.amount, buying_rate: e.buying_rate, selling_rate: e.selling_rate });
+    setNewEntry({ type: e.type, date: e.date, category: e.category, description: e.description, amount: e.amount, buying_rate: e.buying_rate, selling_rate: e.selling_rate, quantity: e.quantity || 1 });
     setShowAddEntry(true);
   };
 
@@ -1000,7 +1003,7 @@ export default function AdminPage() {
                         className="w-full pl-10 pr-4 py-2.5 text-xs rounded-2xl glass-input transition-all" />
                     </div>
 
-                    <button onClick={() => { setShowAddEntry(true); setEditEntryId(null); setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "" }); }}
+                    <button onClick={() => { setShowAddEntry(true); setEditEntryId(null); setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1 }); }}
                       className="flex items-center gap-2 px-5 py-3 rounded-2xl text-[10px] font-medium mono uppercase tracking-widest text-white transition-all duration-300 bg-violet-600 hover:bg-violet-500 shadow-lg shadow-violet-500/20 hover:shadow-violet-500/40 hover:-translate-y-0.5">
                       <Plus size={14} /> Add Entry
                     </button>
@@ -1057,35 +1060,48 @@ export default function AdminPage() {
                           </div>
 
                           {newEntry.type === "income" ? (
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                               <div>
-                                <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Buy Rate (₹)</label>
+                                <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Qty</label>
+                                <input type="number" min="1" value={newEntry.quantity || ""}
+                                  onChange={e => {
+                                    const qty = Number(e.target.value) || 1;
+                                    const br = newEntry.buying_rate || 0;
+                                    const sr = newEntry.selling_rate || 0;
+                                    setNewEntry(p => ({ ...p, quantity: qty, amount: sr > 0 ? Math.max(0, (sr - br) * qty) : 0 }));
+                                  }} placeholder="1"
+                                  className="w-full rounded-xl px-3 py-2.5 text-xs glass-input transition-all" />
+                              </div>
+                              <div>
+                                <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Buy (₹)/unit</label>
                                 <input type="number" min="0" value={newEntry.buying_rate || ""}
                                   onChange={e => {
                                     const br = Number(e.target.value);
                                     const sr = newEntry.selling_rate || 0;
-                                    setNewEntry(p => ({ ...p, buying_rate: br, amount: sr > 0 ? Math.max(0, sr - br) : 0 }));
+                                    const qty = newEntry.quantity || 1;
+                                    setNewEntry(p => ({ ...p, buying_rate: br, amount: sr > 0 ? Math.max(0, (sr - br) * qty) : 0 }));
                                   }} placeholder="0"
                                   className="w-full rounded-xl px-3 py-2.5 text-xs glass-input transition-all" />
                               </div>
                               <div>
-                                <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Sell Rate (₹)</label>
+                                <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Sell (₹)/unit</label>
                                 <input type="number" min="0" value={newEntry.selling_rate || ""}
                                   onChange={e => {
                                     const sr = Number(e.target.value);
                                     const br = newEntry.buying_rate || 0;
-                                    setNewEntry(p => ({ ...p, selling_rate: sr, amount: sr > 0 ? Math.max(0, sr - br) : sr }));
+                                    const qty = newEntry.quantity || 1;
+                                    setNewEntry(p => ({ ...p, selling_rate: sr, amount: sr > 0 ? Math.max(0, (sr - br) * qty) : sr * qty }));
                                   }} placeholder="0"
                                   className="w-full rounded-xl px-3 py-2.5 text-xs glass-input transition-all" />
                               </div>
                               <div>
-                                <label className="text-[10px] mono uppercase tracking-widest text-emerald-400 font-semibold block mb-2">Profit</label>
+                                <label className="text-[10px] mono uppercase tracking-widest text-emerald-400 font-semibold block mb-2">Total Profit</label>
                                 <div className="flex gap-2">
                                   <input type="number" min="0" value={newEntry.amount === 0 ? "" : newEntry.amount}
                                     onChange={e => setNewEntry(p => ({ ...p, amount: Number(e.target.value), buying_rate: 0, selling_rate: 0 }))} placeholder="0"
-                                    className="flex-1 rounded-xl px-3 py-2.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 focus:border-emerald-500/60 focus:outline-none transition-all placeholder:text-emerald-900" />
+                                    className="flex-1 min-w-[70px] rounded-xl px-3 py-2.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 focus:border-emerald-500/60 focus:outline-none transition-all placeholder:text-emerald-900" />
                                   <button onClick={saveDayEntry}
-                                    className="px-5 py-2 rounded-xl text-xs mono uppercase tracking-widest text-white bg-emerald-600 hover:bg-emerald-500 transition-all shadow-lg shadow-emerald-500/20 whitespace-nowrap font-medium">
+                                    className="px-4 py-2 rounded-xl text-xs mono uppercase tracking-widest text-white bg-emerald-600 hover:bg-emerald-500 transition-all shadow-lg shadow-emerald-500/20 whitespace-nowrap font-medium">
                                     {editEntryId ? "Save" : "Add"}
                                   </button>
                                 </div>
