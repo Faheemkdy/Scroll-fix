@@ -1063,9 +1063,11 @@ export default function AdminPage() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                               <div>
                                 <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Qty</label>
-                                <input type="number" min="1" value={newEntry.quantity || ""}
+                                <input type="number" min="1"
+                                  value={newEntry.quantity ?? 1}
                                   onChange={e => {
-                                    const qty = Number(e.target.value) || 1;
+                                    const raw = e.target.value;
+                                    const qty = raw === "" ? 1 : Math.max(1, parseInt(raw, 10) || 1);
                                     const br = newEntry.buying_rate || 0;
                                     const sr = newEntry.selling_rate || 0;
                                     setNewEntry(p => ({ ...p, quantity: qty, amount: sr > 0 ? Math.max(0, (sr - br) * qty) : 0 }));
