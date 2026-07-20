@@ -1063,16 +1063,32 @@ export default function AdminPage() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
                               <div>
                                 <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Qty</label>
-                                <input type="number" min="1"
-                                  value={newEntry.quantity ?? 1}
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  pattern="[0-9]*"
+                                  value={newEntry.quantity ?? ""}
                                   onChange={e => {
-                                    const raw = e.target.value;
-                                    const qty = raw === "" ? 1 : Math.max(1, parseInt(raw, 10) || 1);
+                                    const raw = e.target.value.replace(/[^0-9]/g, "");
+                                    if (raw === "") {
+                                      setNewEntry(p => ({ ...p, quantity: undefined }));
+                                      return;
+                                    }
+                                    const qty = Math.max(1, parseInt(raw, 10));
                                     const br = newEntry.buying_rate || 0;
                                     const sr = newEntry.selling_rate || 0;
                                     setNewEntry(p => ({ ...p, quantity: qty, amount: sr > 0 ? Math.max(0, (sr - br) * qty) : 0 }));
-                                  }} placeholder="1"
-                                  className="w-full rounded-xl px-3 py-2.5 text-xs glass-input transition-all" />
+                                  }}
+                                  onBlur={e => {
+                                    const raw = e.target.value;
+                                    const qty = raw === "" || parseInt(raw, 10) < 1 ? 1 : parseInt(raw, 10);
+                                    const br = newEntry.buying_rate || 0;
+                                    const sr = newEntry.selling_rate || 0;
+                                    setNewEntry(p => ({ ...p, quantity: qty, amount: sr > 0 ? Math.max(0, (sr - br) * qty) : 0 }));
+                                  }}
+                                  placeholder="1"
+                                  className="w-full rounded-xl px-3 py-2.5 text-xs glass-input transition-all"
+                                />
                               </div>
                               <div>
                                 <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Buy (₹)/unit</label>
