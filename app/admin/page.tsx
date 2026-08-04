@@ -8,12 +8,13 @@ import {
   AlertCircle, Users, ShieldCheck, Eye, EyeOff, Search, ChevronDown,
   ChevronUp, Mail, MapPin, X, Edit2, Check, IndianRupee, TrendingUp,
   TrendingDown, FileText, Filter, Plus, Wallet, BarChart3, ChevronRight,
-  Download, AlertTriangle, Sun, Moon
+  Download, AlertTriangle, Sun, Moon, Package, Box, Minus
 } from "lucide-react";
 import * as XLSX from "xlsx";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-type Tab = "dashboard" | "daysheet" | "security";
+type Tab = "dashboard" | "daysheet" | "inventory" | "security";
+
 type DayEntry = {
   id: string;
   date: string;
@@ -25,12 +26,24 @@ type DayEntry = {
   buying_rate?: number;
   selling_rate?: number;
   quantity?: number;
+  stock_item_id?: string;
+};
+
+type InventoryItem = {
+  id: string;
+  name: string;
+  quantity: number;
+  price: number;
+  cost_price?: number;
+  category?: string;
+  created_at?: string;
 };
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const TIME_SLOTS = ["ALL", "10:00 AM", "11:00 AM", "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM"];
 const INCOME_CATS = ["Service Charge", "Repair Fee", "Parts Sale", "Consultation", "Other Income"];
 const EXPENSE_CATS = ["Parts Purchase", "Tools", "Transport", "Rent", "Salaries", "Utilities", "Marketing", "Other Expense"];
+const INVENTORY_CATEGORIES = ["All", "RAM", "Storage (SSD/HDD)", "Adapters & Chargers", "Displays / Screens", "Keyboards & Mice", "Cables & Connectors", "Motherboards & CPUs", "General Parts", "Other"];
 
 const STATUS_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
   "Pending": { bg: "bg-amber-50", text: "text-amber-700", dot: "bg-amber-400" },
@@ -93,10 +106,45 @@ export default function AdminPage() {
   const [dsSearch, setDsSearch] = useState("");
   const [dsFilterType, setDsFilterType] = useState<"all" | "income" | "expense">("all");
   const [showAddEntry, setShowAddEntry] = useState(false);
-  const [newEntry, setNewEntry] = useState<Partial<DayEntry> & { buying_rate?: number; selling_rate?: number; quantity?: number }>({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1 });
+  const [newEntry, setNewEntry] = useState<Partial<DayEntry> & { buying_rate?: number; selling_rate?: number; quantity?: number; entryMode?: "stock" | "manual"; stock_item_id?: string }>({
+    type: "income",
+    date: today(),
+    category: "Service Charge",
+    amount: 0,
+    description: "",
+    quantity: 1,
+    entryMode: "manual",
+    stock_item_id: ""
+  });
   const [editEntryId, setEditEntryId] = useState<string | null>(null);
   const [batchCleanup, setBatchCleanup] = useState<{ start: string; end: string; isDue: boolean; count: number } | null>(null);
   const [isProcessingCleanup, setIsProcessingCleanup] = useState(false);
+
+  // Daysheet Searchable Stock Selector
+  const [stockSearchTerm, setStockSearchTerm] = useState("");
+  const [stockDropdownOpen, setStockDropdownOpen] = useState(false);
+
+  // Inventory / Stock State
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [invSearch, setInvSearch] = useState("");
+  const [invCategoryFilter, setInvCategoryFilter] = useState("All");
+  const [invStockFilter, setInvStockFilter] = useState<"all" | "low" | "out">("all");
+  const [showAddInv, setShowAddInv] = useState(false);
+  const [editInvId, setEditInvId] = useState<string | null>(null);
+  const [newInvItem, setNewInvItem] = useState<Partial<InventoryItem>>({
+    name: "",
+    quantity: 1,
+    price: undefined,
+    cost_price: undefined,
+    category: "General Parts"
+  });
+
+  // Custom Category State
+  const [isCustomCategory, setIsCustomCategory] = useState(false);
+  const [customCategoryInput, setCustomCategoryInput] = useState("");
+
+  // Daily Low Stock Alert Banner (Shown ONCE per day when stock <= 1)
+  const [showDailyLowStockAlert, setShowDailyLowStockAlert] = useState(false);
 
   // UI state
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -124,11 +172,11 @@ export default function AdminPage() {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
       setLoadingAuth(false);
-      if (session) { fetchData(); fetchDaysheet(); }
+      if (session) { fetchData(); fetchDaysheet(); fetchInventory(); }
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => {
       setSession(s);
-      if (s) { fetchData(); fetchDaysheet(); }
+      if (s) { fetchData(); fetchDaysheet(); fetchInventory(); }
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -151,20 +199,15 @@ export default function AdminPage() {
     }
     setDayEntries(data || []);
     if (data && data.length > 0) {
-      // Find oldest date
       const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date));
       const oldest = sorted[0].date;
       const oldestDate = new Date(oldest);
-      
-      // Start is 1st of that month
       const start = new Date(oldestDate.getFullYear(), oldestDate.getMonth(), 1);
-      // End is last day of the 6th month
       const end = new Date(oldestDate.getFullYear(), oldestDate.getMonth() + 6, 0);
       
       const startStr = start.toISOString().split("T")[0];
       const endStr = end.toISOString().split("T")[0];
       const isDue = new Date() > end;
-      
       const batchItems = data.filter(e => e.date >= startStr && e.date <= endStr);
       
       if (isDue && batchItems.length > 0) {
@@ -177,16 +220,49 @@ export default function AdminPage() {
     }
   };
 
+  // ── Fetch Inventory & Daily Low Stock Check ─────────────────────────────────
+  const fetchInventory = async () => {
+    let items: InventoryItem[] = [];
+    try {
+      const { data, error } = await supabase.from("inventory").select("*").order("name", { ascending: true });
+      if (error) {
+        console.warn("Supabase inventory error, fallback to local:", error);
+        const local = localStorage.getItem("pcfix_inventory");
+        if (local) items = JSON.parse(local);
+      } else {
+        items = data || [];
+        localStorage.setItem("pcfix_inventory", JSON.stringify(items));
+      }
+    } catch (e) {
+      const local = localStorage.getItem("pcfix_inventory");
+      if (local) items = JSON.parse(local);
+    }
+
+    setInventory(items);
+
+    // Check Daily Low Stock Warning (Items with quantity <= 1)
+    const lowItems = items.filter(i => i.quantity <= 1);
+    if (lowItems.length > 0) {
+      const lastWarned = localStorage.getItem("pcfix_low_stock_warned_date");
+      const todayStr = today();
+      if (lastWarned !== todayStr) {
+        setShowDailyLowStockAlert(true);
+      }
+    }
+  };
+
+  const dismissDailyLowStockAlert = () => {
+    setShowDailyLowStockAlert(false);
+    localStorage.setItem("pcfix_low_stock_warned_date", today());
+  };
+
   const handleBatchCleanup = async () => {
     if (!batchCleanup) return;
-    
     const confirmMsg = `WARNING: This will download ${batchCleanup.count} entries from ${batchCleanup.start} to ${batchCleanup.end} and then PERMANENTLY DELETE them from the system.\n\nProceed?`;
-    
     if (!confirm(confirmMsg)) return;
     
     setIsProcessingCleanup(true);
     try {
-      // 1. Fetch exact data for export
       const { data, error: fetchErr } = await supabase
         .from("daysheet")
         .select("*")
@@ -196,7 +272,6 @@ export default function AdminPage() {
         
       if (fetchErr || !data) throw fetchErr;
 
-      // 2. Generate Excel
       const worksheet = XLSX.utils.json_to_sheet(data.map(e => ({
         Date: e.date,
         Type: e.type.toUpperCase(),
@@ -212,7 +287,6 @@ export default function AdminPage() {
       XLSX.utils.book_append_sheet(workbook, worksheet, "Daysheet");
       XLSX.writeFile(workbook, `Daysheet_Batch_${batchCleanup.start}_to_${batchCleanup.end}.xlsx`);
 
-      // 3. Delete from DB
       const { error: delErr } = await supabase
         .from("daysheet")
         .delete()
@@ -277,12 +351,6 @@ export default function AdminPage() {
     const booking = bookings.find(b => b.id === id);
     if (booking) fetch("/api/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "STATUS_UPDATE", booking, status }) }).catch(console.error);
     fetchData();
-  };
-
-  const updateBookingDate = async (id: string) => {
-    if (!editDate) return;
-    await supabase.from("bookings").update({ preferred_date: editDate, preferred_time_slot: editSlot || bookings.find(b => b.id === id)?.preferred_time_slot }).eq("id", id);
-    setEditingBookingId(null); fetchData();
   };
 
   const deleteBooking = async (id: string) => {
@@ -377,8 +445,31 @@ export default function AdminPage() {
       } else {
         const { error } = await supabase.from("daysheet").insert(payload);
         if (error) throw error;
+
+        // Deduct quantity from inventory stock if entry is from stock dropdown
+        if (newEntry.type === "income" && (newEntry.entryMode === "stock" || newEntry.stock_item_id)) {
+          const itemToDeduct = inventory.find(i => i.id === newEntry.stock_item_id || i.name.toLowerCase() === (newEntry.description || "").toLowerCase());
+          if (itemToDeduct) {
+            const deductQty = newEntry.quantity || 1;
+            const updatedQty = Math.max(0, itemToDeduct.quantity - deductQty);
+            
+            try {
+              await supabase.from("inventory").update({ quantity: updatedQty }).eq("id", itemToDeduct.id);
+            } catch (err) {
+              console.warn("Stock update error:", err);
+            }
+            
+            setInventory(prev => {
+              const next = prev.map(i => i.id === itemToDeduct.id ? { ...i, quantity: updatedQty } : i);
+              localStorage.setItem("pcfix_inventory", JSON.stringify(next));
+              return next;
+            });
+          }
+        }
       }
-      setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1 });
+      setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1, entryMode: "manual", stock_item_id: "" });
+      setStockSearchTerm("");
+      setStockDropdownOpen(false);
       setShowAddEntry(false);
       fetchDaysheet();
     } catch (e: any) {
@@ -392,8 +483,100 @@ export default function AdminPage() {
 
   const startEditEntry = (e: DayEntry) => {
     setEditEntryId(e.id);
-    setNewEntry({ type: e.type, date: e.date, category: e.category, description: e.description, amount: e.amount, buying_rate: e.buying_rate, selling_rate: e.selling_rate, quantity: e.quantity || 1 });
+    setNewEntry({ type: e.type, date: e.date, category: e.category, description: e.description, amount: e.amount, buying_rate: e.buying_rate, selling_rate: e.selling_rate, quantity: e.quantity || 1, entryMode: "manual" });
     setShowAddEntry(true);
+  };
+
+  // ── Inventory Actions ────────────────────────────────────────────────────────
+  const saveInventoryItem = async () => {
+    if (!newInvItem.name || newInvItem.price === undefined || newInvItem.quantity === undefined) {
+      alert("Please fill in item name, quantity, and selling price.");
+      return;
+    }
+
+    const finalCategory = isCustomCategory
+      ? (customCategoryInput.trim() || "Other")
+      : (newInvItem.category || "General Parts");
+
+    const payload = {
+      name: newInvItem.name.trim(),
+      quantity: Number(newInvItem.quantity),
+      price: Number(newInvItem.price),
+      cost_price: Number(newInvItem.cost_price || 0),
+      category: finalCategory
+    };
+
+    try {
+      if (editInvId) {
+        const { error } = await supabase.from("inventory").update(payload).eq("id", editInvId);
+        if (error) {
+          setInventory(prev => {
+            const next = prev.map(i => i.id === editInvId ? { ...i, ...payload } : i);
+            localStorage.setItem("pcfix_inventory", JSON.stringify(next));
+            return next;
+          });
+        }
+      } else {
+        const { data, error } = await supabase.from("inventory").insert([payload]).select();
+        if (error || !data || data.length === 0) {
+          const newItem: InventoryItem = { id: "inv_" + Date.now(), ...payload };
+          setInventory(prev => {
+            const next = [...prev, newItem];
+            localStorage.setItem("pcfix_inventory", JSON.stringify(next));
+            return next;
+          });
+        }
+      }
+      setNewInvItem({ name: "", quantity: 1, price: undefined, cost_price: undefined, category: "General Parts" });
+      setIsCustomCategory(false);
+      setCustomCategoryInput("");
+      setShowAddInv(false);
+      setEditInvId(null);
+      fetchInventory();
+    } catch (e: any) {
+      console.error("Inventory save error:", e);
+    }
+  };
+
+  const startEditInventory = (item: InventoryItem) => {
+    setEditInvId(item.id);
+    const isStandardCat = INVENTORY_CATEGORIES.includes(item.category || "");
+    if (isStandardCat && item.category !== "Other") {
+      setIsCustomCategory(false);
+      setCustomCategoryInput("");
+      setNewInvItem({
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        cost_price: item.cost_price || undefined,
+        category: item.category || "General Parts"
+      });
+    } else {
+      setIsCustomCategory(true);
+      setCustomCategoryInput(item.category || "");
+      setNewInvItem({
+        name: item.name,
+        quantity: item.quantity,
+        price: item.price,
+        cost_price: item.cost_price || undefined,
+        category: "Other"
+      });
+    }
+    setShowAddInv(true);
+  };
+
+  const deleteInventoryItem = async (id: string) => {
+    if (!confirm("Delete this product from inventory?")) return;
+    try {
+      await supabase.from("inventory").delete().eq("id", id);
+    } catch (e) {
+      console.error(e);
+    }
+    setInventory(prev => {
+      const next = prev.filter(i => i.id !== id);
+      localStorage.setItem("pcfix_inventory", JSON.stringify(next));
+      return next;
+    });
   };
 
   // ── Computed / Filtered ───────────────────────────────────────────────────────
@@ -428,6 +611,27 @@ export default function AdminPage() {
     const expense = filteredEntries.filter(e => e.type === "expense").reduce((s, e) => s + e.amount, 0);
     return { income, expense, profit: income - expense };
   }, [filteredEntries]);
+
+  const invStats = useMemo(() => {
+    const totalProducts = inventory.length;
+    const totalUnits = inventory.reduce((s, i) => s + (i.quantity || 0), 0);
+    const lowStockCount = inventory.filter(i => i.quantity <= 2).length;
+    const totalValuation = inventory.reduce((s, i) => s + ((i.quantity || 0) * (i.price || 0)), 0);
+    return { totalProducts, totalUnits, lowStockCount, totalValuation };
+  }, [inventory]);
+
+  const filteredInventory = useMemo(() => {
+    return inventory.filter(item => {
+      const matchCategory = invCategoryFilter === "All" || item.category === invCategoryFilter;
+      const matchSearch = !invSearch || item.name.toLowerCase().includes(invSearch.toLowerCase());
+      const matchStock = invStockFilter === "all"
+        ? true
+        : invStockFilter === "low"
+          ? item.quantity > 0 && item.quantity <= 2
+          : item.quantity === 0;
+      return matchCategory && matchSearch && matchStock;
+    });
+  }, [inventory, invCategoryFilter, invSearch, invStockFilter]);
 
   const groupedBlocks = useMemo(() => Object.values(
     timeBlocks.reduce((acc: any, block: any) => {
@@ -618,6 +822,7 @@ export default function AdminPage() {
           {([
             { id: "dashboard", icon: BarChart3, label: "Stats" },
             { id: "daysheet", icon: IndianRupee, label: "Finance" },
+            { id: "inventory", icon: Package, label: "Stock" },
             ...(isMaster ? [{ id: "security", icon: ShieldCheck, label: "Security" }] : []),
           ] as { id: Tab; icon: any; label: string }[]).map(t => (
             <button key={t.id} onClick={() => setActiveTab(t.id as Tab)}
@@ -640,10 +845,10 @@ export default function AdminPage() {
         <header className="sticky top-0 z-40 border-b flex flex-col md:flex-row md:items-center justify-between px-4 md:px-10 py-4 md:py-6 gap-3 md:gap-0 glass-panel border-0 border-b" style={{ borderColor: "rgba(255,255,255,0.05)" }}>
           <div>
             <h1 className="text-2xl font-semibold text-slate-100 tracking-tight flex items-center gap-3">
-              {activeTab === "dashboard" ? "Dashboard Overview" : activeTab === "daysheet" ? "Finance Daysheet" : "Security Protocol"}
+              {activeTab === "dashboard" ? "Dashboard Overview" : activeTab === "daysheet" ? "Finance Daysheet" : activeTab === "inventory" ? "Stock & Inventory" : "Security Protocol"}
             </h1>
             <p className="text-xs text-slate-400 mono mt-1 font-light">
-              {activeTab === "dashboard" ? `Tracking ${stats.total} total operations` : activeTab === "daysheet" ? "Real-time revenue & expense monitor" : "Master access control & auditing"}
+              {activeTab === "dashboard" ? `Tracking ${stats.total} total operations` : activeTab === "daysheet" ? "Real-time revenue & expense monitor" : activeTab === "inventory" ? "Track products, stock counts, & prices" : "Master access control & auditing"}
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -672,6 +877,35 @@ export default function AdminPage() {
 
         <div className="px-4 md:px-10 py-6 md:py-8">
 
+          {/* 🚨 Daily Low Stock Warning Banner (Shown ONCE per day when stock <= 1) */}
+          <AnimatePresence>
+            {showDailyLowStockAlert && (
+              <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
+                className="mb-6 p-4 rounded-2xl border flex items-center justify-between gap-4 glass-panel border-amber-500/30 bg-amber-500/10 shadow-lg shadow-amber-500/10">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-400 flex-shrink-0">
+                    <AlertTriangle size={20} />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-bold text-amber-100 flex items-center gap-2">
+                      Daily Low Stock Alert 🚨
+                      <span className="text-[10px] mono bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded border border-amber-500/30">Action Required</span>
+                    </h4>
+                    <p className="text-xs text-amber-200/80 mt-0.5">
+                      {inventory.filter(i => i.quantity <= 1).map(i => `${i.name} (${i.quantity === 0 ? "Out of stock" : "Only 1 left"})`).join(", ")}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onClick={dismissDailyLowStockAlert}
+                  className="px-4 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 rounded-xl text-xs mono uppercase tracking-wider transition-all whitespace-nowrap"
+                >
+                  Got it ✕
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* ════════════════ DASHBOARD TAB ════════════════ */}
           <AnimatePresence mode="wait">
             {activeTab === "dashboard" && (
@@ -695,158 +929,88 @@ export default function AdminPage() {
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                   {/* Bookings Table */}
                   <div className="lg:col-span-2 rounded-3xl glass-panel overflow-hidden border border-white/5">
-                    <div className="p-6 border-b border-white/5 bg-gradient-to-r from-violet-500/10 via-transparent to-transparent">
-                      <div className="flex items-center justify-between mb-5">
-                        <h2 className="font-semibold text-slate-100 text-lg flex items-center gap-3">
-                          <span className="w-1.5 h-6 bg-violet-500 rounded-full shadow-[0_0_10px_rgba(139,92,246,0.6)]" />
-                          Recent Bookings
-                        </h2>
-                        <span className="text-[10px] mono text-violet-300/70 bg-violet-500/10 px-3 py-1 rounded-full border border-violet-500/20">{filteredBookings.length} records</span>
-                      </div>
-                      <div className="flex gap-3 flex-wrap">
-                        <div className="relative flex-1 min-w-[140px]">
-                          <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                          <input type="text" placeholder="Name or phone…" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
-                            className="w-full pl-9 pr-4 py-2.5 text-xs rounded-xl glass-input transition-all" />
-                        </div>
-                        <div className="relative">
-                          <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
-                            className="px-4 py-2.5 text-xs rounded-xl glass-input transition-all min-w-[130px] cursor-pointer" />
-                          {filterDate && <button onClick={() => setFilterDate("")} className="absolute -right-2 -top-2 w-5 h-5 bg-rose-500 hover:bg-rose-400 rounded-full text-white flex items-center justify-center transition-all shadow-lg"><X size={10} /></button>}
-                        </div>
-                        <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
-                          className="px-4 py-2.5 text-xs rounded-xl glass-input transition-all cursor-pointer min-w-[120px]">
-                          <option value="All" className="bg-slate-900 text-white">All Status</option>
-                          {["Pending", "Confirmed", "Engineer Assigned", "On The Way", "Completed", "Cancelled"].map(s => <option key={s} value={s} className="bg-slate-900 text-white">{s}</option>)}
-                        </select>
-                      </div>
+                    <div className="p-6 border-b border-white/5 bg-gradient-to-r from-violet-500/10 via-transparent to-transparent flex items-center justify-between">
+                      <h2 className="font-semibold text-slate-100 text-lg flex items-center gap-3">
+                        <span className="w-1.5 h-6 bg-violet-500 rounded-full shadow-[0_0_10px_rgba(139,92,246,0.6)]" />
+                        Service Queue
+                      </h2>
+                      <span className="text-[10px] mono text-slate-400 bg-white/5 px-3 py-1 rounded-full">{filteredBookings.length} records</span>
                     </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left">
-                        <thead>
-                          <tr className="bg-violet-500/5 border-b border-white/5">
-                            {["Customer", "Service", "Schedule", "Status", ""].map(h => (
-                              <th key={h} className="px-6 py-4 text-[10px] mono uppercase tracking-widest text-slate-400 font-normal">{h}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/5">
-                          {filteredBookings.map(b => {
-                            // Dark mode specific status colors
-                            const statusStyles: Record<string, string> = {
-                              "Pending": "bg-amber-500/10 text-amber-400 border-amber-500/20",
-                              "Confirmed": "bg-blue-500/10 text-blue-400 border-blue-500/20",
-                              "Engineer Assigned": "bg-violet-500/10 text-violet-400 border-violet-500/20",
-                              "On The Way": "bg-orange-500/10 text-orange-400 border-orange-500/20",
-                              "Completed": "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
-                              "Cancelled": "bg-rose-500/10 text-rose-400 border-rose-500/20",
-                            };
-                            const scClass = statusStyles[b.status] || "bg-slate-500/10 text-slate-400 border-slate-500/20";
-                            
-                            return (
-                              <React.Fragment key={b.id}>
-                                <tr className="group hover:bg-white/[0.02] transition-colors cursor-pointer">
-                                  <td className="px-6 py-5">
-                                    <div className="flex items-center gap-4">
-                                      <div className="w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-semibold text-violet-300 bg-violet-500/20 border border-violet-500/30 shadow-[0_0_15px_rgba(139,92,246,0.15)]">
-                                        {b.full_name?.charAt(0)}
-                                      </div>
-                                      <div>
-                                        <p className="text-sm font-medium text-slate-200">{b.full_name}</p>
-                                        <p className="text-[10px] mono text-slate-500">{b.phone_number}</p>
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td className="px-6 py-5">
-                                    <p className="text-xs text-slate-300 font-medium">{b.service_needed}</p>
-                                    <span className="text-[9px] mono px-2 py-0.5 rounded-md bg-white/5 text-slate-400 border border-white/5 mt-1.5 inline-block">{b.device_type}</span>
-                                  </td>
-                                  <td className="px-6 py-5">
-                                    {editingBookingId === b.id ? (
-                                      <div className="flex flex-col gap-2">
-                                        <input type="date" value={editDate} onChange={e => setEditDate(e.target.value)} className="text-xs rounded-lg px-2 py-1.5 glass-input" />
-                                        <select value={editSlot} onChange={e => setEditSlot(e.target.value)} className="text-xs rounded-lg px-2 py-1.5 glass-input cursor-pointer">
-                                          {TIME_SLOTS.filter(s => s !== "ALL").map(s => <option key={s} className="bg-slate-900">{s}</option>)}
-                                        </select>
-                                        <div className="flex gap-1.5">
-                                          <button onClick={() => updateBookingDate(b.id)} className="flex-1 bg-violet-600 hover:bg-violet-500 text-white text-[9px] mono py-1.5 rounded-lg transition-all">Save</button>
-                                          <button onClick={() => setEditingBookingId(null)} className="flex-1 bg-white/10 hover:bg-white/20 text-slate-300 text-[9px] mono py-1.5 rounded-lg transition-all">✕</button>
-                                        </div>
-                                      </div>
-                                    ) : (
-                                      <div className="flex items-center gap-2">
-                                        <div>
-                                          <p className="text-xs text-slate-300">{b.preferred_date}</p>
-                                          <p className="text-[10px] mono text-slate-500">{b.preferred_time_slot}</p>
-                                        </div>
-                                        <button onClick={() => { setEditingBookingId(b.id); setEditDate(b.preferred_date); setEditSlot(b.preferred_time_slot); }}
-                                          className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-violet-400 transition-all">
-                                          <Edit2 size={12} />
-                                        </button>
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td className="px-6 py-5">
-                                    <select value={b.status} onChange={e => updateStatus(b.id, e.target.value)}
-                                      className={`text-[9px] mono font-medium px-3 py-1.5 rounded-xl border cursor-pointer transition-all ${scClass}`}>
-                                      {["Pending", "Confirmed", "Engineer Assigned", "On The Way", "Completed", "Cancelled"].map(s => <option key={s} className="bg-slate-900 text-white">{s}</option>)}
-                                    </select>
-                                  </td>
-                                  <td className="px-6 py-5">
-                                    <div className="flex items-center gap-1.5 justify-end">
-                                      <button onClick={() => setExpandedBookingId(expandedBookingId === b.id ? null : b.id)}
-                                        className={`p-2 rounded-xl transition-all ${expandedBookingId === b.id ? "bg-violet-500/20 text-violet-400" : "text-slate-500 hover:text-violet-400 hover:bg-violet-500/10"}`}>
-                                        {expandedBookingId === b.id ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                                      </button>
-                                      <button onClick={() => handleWhatsApp(b)} className="p-2 text-slate-500 hover:text-emerald-400 hover:bg-emerald-500/10 rounded-xl transition-all">
-                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.414 0 .004 5.412 0 12.046c0 2.121.54 4.191 1.566 6.06L0 24l6.104-1.602a11.834 11.834 0 005.937 1.598h.005c6.635 0 12.045-5.411 12.049-12.047a11.82 11.82 0 00-3.483-8.43z" /></svg>
-                                      </button>
-                                      <button onClick={() => deleteBooking(b.id)} className="p-2 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all">
-                                        <Trash2 size={15} />
-                                      </button>
-                                    </div>
-                                  </td>
-                                </tr>
-                                {expandedBookingId === b.id && (
-                                  <tr className="bg-white/[0.02]">
-                                    <td colSpan={5} className="px-6 py-6 border-t border-white/5">
-                                      <div className="grid grid-cols-4 gap-4">
-                                        {[
-                                          { icon: Mail, label: "Email", value: b.email || "—", color: "#38bdf8" },
-                                          { icon: MapPin, label: "Address", value: b.address || "—", color: "#fbbf24" },
-                                          { icon: AlertCircle, label: "Issue", value: b.complaint_description || "—", color: "#a78bfa" },
-                                          { icon: Clock, label: "Pickup", value: b.pickup_needed ? "Requested" : "Walk-in", color: "#34d399" },
-                                        ].map(d => (
-                                          <div key={d.label} className="rounded-2xl p-4 glass-panel border border-white/5">
-                                            <div className="flex items-center gap-2 mb-3">
-                                              <d.icon size={14} style={{ color: d.color }} />
-                                              <span className="text-[9px] mono uppercase tracking-widest text-slate-400 font-medium">{d.label}</span>
-                                            </div>
-                                            <p className="text-xs text-slate-300 font-light leading-relaxed">{d.value}</p>
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </td>
-                                  </tr>
-                                )}
-                              </React.Fragment>
-                            );
-                          })}
-                          {filteredBookings.length === 0 && (
-                            <tr><td colSpan={5} className="py-16 text-center">
-                              <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-4 border border-white/5">
-                                <Calendar size={24} className="text-slate-500" />
+                    {/* Filters */}
+                    <div className="p-4 border-b border-white/5 bg-slate-900/30 flex flex-wrap gap-3 items-center">
+                      <div className="relative flex-1 min-w-[140px]">
+                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input type="text" placeholder="Search name/phone..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
+                          className="w-full pl-9 pr-3 py-2 text-xs rounded-xl glass-input transition-all" />
+                      </div>
+                      <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
+                        className="px-3 py-2 text-xs rounded-xl glass-input transition-all cursor-pointer">
+                        <option value="All" className="bg-slate-900">All Status</option>
+                        {Object.keys(STATUS_COLORS).map(s => <option key={s} value={s} className="bg-slate-900">{s}</option>)}
+                      </select>
+                      <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
+                        className="px-3 py-2 text-xs rounded-xl glass-input transition-all cursor-pointer" />
+                      {filterDate && <button onClick={() => setFilterDate("")} className="text-slate-400 hover:text-white text-xs mono">Clear Date</button>}
+                    </div>
+
+                    <div className="divide-y divide-white/5 max-h-[600px] overflow-y-auto">
+                      {filteredBookings.map(b => {
+                        const sc = STATUS_COLORS[b.status] || STATUS_COLORS["Pending"];
+                        const isExpanded = expandedBookingId === b.id;
+                        return (
+                          <div key={b.id} className="p-4 md:p-5 hover:bg-white/[0.02] transition-colors">
+                            <div className="flex items-start justify-between gap-4">
+                              <div className="flex-1 cursor-pointer" onClick={() => setExpandedBookingId(isExpanded ? null : b.id)}>
+                                <div className="flex items-center gap-2 flex-wrap mb-1">
+                                  <span className="font-medium text-slate-200 text-sm">{b.full_name}</span>
+                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-medium ${sc.bg} ${sc.text}`}>
+                                    <span className={`w-1.5 h-1.5 rounded-full ${sc.dot}`} />
+                                    {b.status}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-violet-400 font-medium">{b.service_needed}</p>
+                                <div className="flex items-center gap-4 mt-2 text-[11px] text-slate-400 mono font-light flex-wrap">
+                                  <span className="flex items-center gap-1"><Calendar size={12} />{b.preferred_date}</span>
+                                  <span className="flex items-center gap-1"><Clock size={12} />{b.preferred_time_slot}</span>
+                                  <span>{b.phone_number}</span>
+                                </div>
                               </div>
-                              <p className="text-xs mono text-slate-400 uppercase tracking-widest">No records found</p>
-                            </td></tr>
-                          )}
-                        </tbody>
-                      </table>
+                              <div className="flex items-center gap-2">
+                                <button onClick={() => handleWhatsApp(b)} className="p-2 text-emerald-400 hover:bg-emerald-500/10 rounded-xl transition-all" title="WhatsApp">
+                                  <Mail size={16} />
+                                </button>
+                                <button onClick={() => deleteBooking(b.id)} className="p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all" title="Delete">
+                                  <Trash2 size={16} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Expanded details & Status picker */}
+                            {isExpanded && (
+                              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="mt-4 pt-4 border-t border-white/5 space-y-3">
+                                {b.notes && <p className="text-xs text-slate-400 bg-white/5 p-3 rounded-xl"><strong className="text-slate-300">Notes:</strong> {b.notes}</p>}
+                                <div className="flex items-center gap-2 flex-wrap pt-2">
+                                  <span className="text-[10px] mono uppercase text-slate-400 mr-2">Update Status:</span>
+                                  {Object.keys(STATUS_COLORS).map(st => (
+                                    <button key={st} onClick={() => updateStatus(b.id, st)}
+                                      className={`px-3 py-1 rounded-xl text-[10px] mono transition-all ${b.status === st ? "bg-violet-600 text-white font-medium shadow-md shadow-violet-500/20" : "bg-white/5 text-slate-400 hover:text-slate-200 hover:bg-white/10"}`}>
+                                      {st}
+                                    </button>
+                                  ))}
+                                </div>
+                              </motion.div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {filteredBookings.length === 0 && (
+                        <div className="p-12 text-center text-slate-500 text-xs mono">No matching bookings found</div>
+                      )}
                     </div>
                   </div>
 
-                  {/* Slot Manager */}
+                  {/* Restrict Slots Panel */}
                   <div className="space-y-6">
                     <div className="rounded-3xl glass-panel p-6 border border-white/5">
                       <div className="flex items-center gap-4 mb-6">
@@ -1003,7 +1167,7 @@ export default function AdminPage() {
                         className="w-full pl-10 pr-4 py-2.5 text-xs rounded-2xl glass-input transition-all" />
                     </div>
 
-                    <button onClick={() => { setShowAddEntry(true); setEditEntryId(null); setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1 }); }}
+                    <button onClick={() => { setShowAddEntry(true); setEditEntryId(null); setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1, entryMode: "manual", stock_item_id: "" }); setStockSearchTerm(""); setStockDropdownOpen(false); }}
                       className="flex items-center gap-2 px-5 py-3 rounded-2xl text-[10px] font-medium mono uppercase tracking-widest text-white transition-all duration-300 bg-violet-600 hover:bg-violet-500 shadow-lg shadow-violet-500/20 hover:shadow-violet-500/40 hover:-translate-y-0.5">
                       <Plus size={14} /> Add Entry
                     </button>
@@ -1024,12 +1188,134 @@ export default function AdminPage() {
                       </div>
                       <div className="p-6">
                         <div className="flex flex-col gap-4">
+
+                          {/* Item Source Mode (Stock Dropdown vs Custom Manual Entry) */}
+                          {newEntry.type === "income" && !editEntryId && (
+                            <div className="p-3 rounded-2xl bg-white/5 border border-white/5 flex flex-col sm:flex-row items-center gap-3">
+                              <span className="text-[10px] mono uppercase tracking-widest text-slate-400 font-medium">Select Source:</span>
+                              <div className="flex gap-2 w-full sm:w-auto flex-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setNewEntry(p => ({ ...p, entryMode: "manual", stock_item_id: "", description: "" }))}
+                                  className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-[10px] mono uppercase tracking-wider border font-medium transition-all ${newEntry.entryMode !== "stock" ? "bg-violet-600 border-violet-600 text-white shadow-md" : "border-white/10 text-slate-400 hover:bg-white/5"}`}
+                                >
+                                  ✍️ Custom Service / Manual
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setNewEntry(p => ({ ...p, entryMode: "stock", category: "Parts Sale" }))}
+                                  className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-[10px] mono uppercase tracking-wider border font-medium transition-all ${newEntry.entryMode === "stock" ? "bg-emerald-600 border-emerald-600 text-white shadow-md" : "border-white/10 text-slate-400 hover:bg-white/5"}`}
+                                >
+                                  📦 Select From Stock Dropdown
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Searchable Stock Product Selector Field */}
+                          {newEntry.type === "income" && newEntry.entryMode === "stock" && (
+                            <div className="p-4 rounded-2xl glass-panel border border-emerald-500/20 bg-emerald-500/5 relative">
+                              <label className="text-[10px] mono uppercase tracking-widest text-emerald-400 font-semibold block mb-2">Search & Choose Stock Product</label>
+                              
+                              <div className="relative">
+                                <div className="relative">
+                                  <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-emerald-400/70 pointer-events-none" />
+                                  <input
+                                    type="text"
+                                    placeholder="Type product name to search (e.g. RAM, Charger)..."
+                                    value={stockSearchTerm}
+                                    onChange={e => {
+                                      setStockSearchTerm(e.target.value);
+                                      setStockDropdownOpen(true);
+                                    }}
+                                    onFocus={() => setStockDropdownOpen(true)}
+                                    className="w-full pl-9 pr-8 py-3 text-xs glass-input rounded-xl focus:border-emerald-500/50"
+                                  />
+                                  {stockSearchTerm && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setStockSearchTerm("");
+                                        setNewEntry(p => ({ ...p, stock_item_id: "", description: "" }));
+                                      }}
+                                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
+                                    >
+                                      ✕
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* Floating Searchable Dropdown Results */}
+                                {stockDropdownOpen && (
+                                  <div className="absolute top-full left-0 w-full mt-2 z-50 rounded-2xl glass-panel border border-white/10 bg-slate-900/95 shadow-2xl max-h-60 overflow-y-auto divide-y divide-white/5">
+                                    {inventory
+                                      .filter(item => !stockSearchTerm || item.name.toLowerCase().includes(stockSearchTerm.toLowerCase()) || (item.category && item.category.toLowerCase().includes(stockSearchTerm.toLowerCase())))
+                                      .map(item => (
+                                        <div
+                                          key={item.id}
+                                          onClick={() => {
+                                            if (item.quantity <= 0) return;
+                                            const qty = newEntry.quantity || 1;
+                                            const br = item.cost_price || 0;
+                                            const sr = item.price || 0;
+                                            const amt = sr > 0 ? Math.max(0, (sr - br) * qty) : 0;
+                                            setNewEntry(p => ({
+                                              ...p,
+                                              stock_item_id: item.id,
+                                              description: item.name,
+                                              category: "Parts Sale",
+                                              buying_rate: br,
+                                              selling_rate: sr,
+                                              amount: amt
+                                            }));
+                                            setStockSearchTerm(item.name);
+                                            setStockDropdownOpen(false);
+                                          }}
+                                          className={`p-3 text-xs flex items-center justify-between transition-colors cursor-pointer ${item.quantity <= 0 ? "opacity-40 cursor-not-allowed bg-rose-500/5" : "hover:bg-violet-500/10 text-slate-200"}`}
+                                        >
+                                          <div>
+                                            <span className="font-semibold block text-slate-100">{item.name}</span>
+                                            <span className="text-[10px] mono text-slate-400">{item.category || "General"}</span>
+                                          </div>
+                                          <div className="text-right mono">
+                                            <span className="text-emerald-400 font-bold block">{fmt(item.price)}</span>
+                                            <span className={`text-[10px] ${item.quantity <= 0 ? "text-rose-400 font-bold" : item.quantity === 1 ? "text-amber-400 font-bold" : "text-slate-400"}`}>
+                                              {item.quantity <= 0 ? "OUT OF STOCK" : `Stock: ${item.quantity}`}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    {inventory.filter(item => !stockSearchTerm || item.name.toLowerCase().includes(stockSearchTerm.toLowerCase())).length === 0 && (
+                                      <div className="p-4 text-center text-xs mono text-slate-500">No matching stock products found</div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {newEntry.stock_item_id && (() => {
+                                const item = inventory.find(i => i.id === newEntry.stock_item_id);
+                                if (!item) return null;
+                                const isExceeded = (newEntry.quantity || 1) > item.quantity;
+                                return (
+                                  <div className="mt-3 p-2.5 rounded-xl bg-white/5 border border-white/5 flex items-center justify-between text-xs mono flex-wrap gap-2">
+                                    <span className="text-slate-300">Selected Product: <strong className="text-emerald-400">{item.name}</strong> (Available: <span className="text-white">{item.quantity} units</span>)</span>
+                                    {isExceeded && (
+                                      <span className="text-rose-400 bg-rose-500/10 px-2.5 py-1 rounded border border-rose-500/20 text-[10px] font-semibold">
+                                        ⚠️ Warning: Quantity exceeds available stock ({item.quantity})!
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </div>
+                          )}
+
                           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                             <div>
                               <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Type</label>
                               <div className="flex gap-2">
                                 {(["income", "expense"] as const).map(t => (
-                                  <button key={t} type="button" onClick={() => setNewEntry(p => ({ ...p, type: t, category: t === "income" ? "Service Charge" : "Parts Purchase" }))}
+                                  <button key={t} type="button" onClick={() => setNewEntry(p => ({ ...p, type: t, category: t === "income" ? "Service Charge" : "Parts Purchase", entryMode: "manual", stock_item_id: "" }))}
                                     className={`flex-1 py-2.5 rounded-xl text-[10px] mono uppercase tracking-wider border font-medium transition-all duration-300 ${newEntry.type === t
                                       ? t === "income"
                                         ? "bg-emerald-500 border-emerald-500 text-white shadow-lg shadow-emerald-500/20"
@@ -1053,8 +1339,8 @@ export default function AdminPage() {
                               </select>
                             </div>
                             <div>
-                              <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Description</label>
-                              <input type="text" value={newEntry.description} onChange={e => setNewEntry(p => ({ ...p, description: e.target.value }))} placeholder="Notes (optional)"
+                              <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Description / Item</label>
+                              <input type="text" value={newEntry.description} onChange={e => setNewEntry(p => ({ ...p, description: e.target.value }))} placeholder="Item name or service notes"
                                 className="w-full rounded-xl px-3 py-2.5 text-xs glass-input transition-all placeholder:text-slate-600" />
                             </div>
                           </div>
@@ -1113,7 +1399,7 @@ export default function AdminPage() {
                                   className="w-full rounded-xl px-3 py-2.5 text-xs glass-input transition-all" />
                               </div>
                               <div>
-                                <label className="text-[10px] mono uppercase tracking-widest text-emerald-400 font-semibold block mb-2">Total Profit</label>
+                                <label className="text-[10px] mono uppercase tracking-widest text-emerald-400 font-semibold block mb-2">Total Profit (₹)</label>
                                 <div className="flex gap-2">
                                   <input type="number" min="0" value={newEntry.amount === 0 ? "" : newEntry.amount}
                                     onChange={e => setNewEntry(p => ({ ...p, amount: Number(e.target.value), buying_rate: 0, selling_rate: 0 }))} placeholder="0"
@@ -1204,7 +1490,7 @@ export default function AdminPage() {
                           <td className="px-6 py-5 text-xs text-slate-400">{e.description || <span className="text-slate-600">—</span>}</td>
                           <td className="px-6 py-5">
                             {e.type === "income" && (e.buying_rate || e.selling_rate) ? (
-                      <div className="flex flex-col gap-1 text-xs mono">
+                              <div className="flex flex-col gap-1 text-xs mono">
                                 <span className="text-slate-400">Buy: <span className="text-slate-300">{e.buying_rate ? fmt(e.buying_rate) : "—"}</span></span>
                                 <span className="text-slate-400">Sell: <span className="text-slate-300">{e.selling_rate ? fmt(e.selling_rate) : "—"}</span></span>
                               </div>
@@ -1239,6 +1525,298 @@ export default function AdminPage() {
               </motion.div>
             )}
 
+            {/* ════════════════ INVENTORY / STOCK TAB ════════════════ */}
+            {activeTab === "inventory" && (
+              <motion.div key="inventory" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+                {/* Stats Cards */}
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6 mb-8">
+                  <div className="rounded-3xl p-5 md:p-6 glass-panel relative overflow-hidden group hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-violet-500/10 border border-violet-500/20">
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-violet-500/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+                    <p className="text-[10px] md:text-[11px] mono uppercase tracking-widest mb-2 font-medium text-violet-400">Total Products</p>
+                    <p className="text-3xl md:text-5xl font-light text-slate-100">{invStats.totalProducts}</p>
+                  </div>
+                  <div className="rounded-3xl p-5 md:p-6 glass-panel relative overflow-hidden group hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-emerald-500/10 border border-emerald-500/20">
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+                    <p className="text-[10px] md:text-[11px] mono uppercase tracking-widest mb-2 font-medium text-emerald-400">In-Stock Units</p>
+                    <p className="text-3xl md:text-5xl font-light text-slate-100">{invStats.totalUnits}</p>
+                  </div>
+                  <div className="rounded-3xl p-5 md:p-6 glass-panel relative overflow-hidden group hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-amber-500/10 border border-amber-500/20">
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+                    <p className="text-[10px] md:text-[11px] mono uppercase tracking-widest mb-2 font-medium text-amber-400">Low Stock Alert</p>
+                    <p className="text-3xl md:text-5xl font-light text-slate-100">{invStats.lowStockCount}</p>
+                  </div>
+                  <div className="rounded-3xl p-5 md:p-6 glass-panel relative overflow-hidden group hover:-translate-y-1 transition-all duration-300 shadow-lg shadow-sky-500/10 border border-sky-500/20">
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-sky-500/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+                    <p className="text-[10px] md:text-[11px] mono uppercase tracking-widest mb-2 font-medium text-sky-400">Stock Valuation</p>
+                    <p className="text-2xl md:text-3xl font-light text-slate-100 mt-2">{fmt(invStats.totalValuation)}</p>
+                  </div>
+                </div>
+
+                {/* Filter & Actions Bar */}
+                <div className="rounded-3xl glass-panel p-5 mb-6 border border-white/5 bg-slate-900/30">
+                  <div className="flex items-center gap-4 flex-wrap">
+                    {/* Stock Status Pills */}
+                    <div className="flex items-center gap-1 p-1.5 rounded-2xl bg-white/5 border border-white/5">
+                      {(["all", "low", "out"] as const).map(s => (
+                        <button key={s} onClick={() => setInvStockFilter(s)}
+                          className={`px-4 py-2 rounded-xl text-[10px] mono uppercase tracking-wider font-medium transition-all ${invStockFilter === s ? "bg-slate-800 shadow-md border border-white/10 text-violet-400" : "text-slate-500 hover:text-slate-300 hover:bg-white/5"}`}>
+                          {s === "all" ? "All Items" : s === "low" ? "Low Stock (≤2)" : "Out of Stock"}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Category Filter */}
+                    <select value={invCategoryFilter} onChange={e => setInvCategoryFilter(e.target.value)}
+                      className="px-4 py-2.5 text-xs rounded-2xl glass-input transition-all cursor-pointer min-w-[150px]">
+                      {INVENTORY_CATEGORIES.map(c => <option key={c} value={c} className="bg-slate-900 text-white">{c}</option>)}
+                    </select>
+
+                    {/* Search */}
+                    <div className="relative flex-1 min-w-[160px]">
+                      <Search size={14} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                      <input type="text" placeholder="Search product name..." value={invSearch} onChange={e => setInvSearch(e.target.value)}
+                        className="w-full pl-10 pr-4 py-2.5 text-xs rounded-2xl glass-input transition-all" />
+                    </div>
+
+                    <button onClick={() => { setShowAddInv(true); setEditInvId(null); setIsCustomCategory(false); setCustomCategoryInput(""); setNewInvItem({ name: "", quantity: 1, price: undefined, cost_price: undefined, category: "General Parts" }); }}
+                      className="flex items-center gap-2 px-5 py-3 rounded-2xl text-[10px] font-medium mono uppercase tracking-widest text-white transition-all duration-300 bg-violet-600 hover:bg-violet-500 shadow-lg shadow-violet-500/20 hover:shadow-violet-500/40 hover:-translate-y-0.5">
+                      <Plus size={14} /> Add Product
+                    </button>
+                  </div>
+                </div>
+
+                {/* Add/Edit Product Modal Form */}
+                <AnimatePresence>
+                  {showAddInv && (
+                    <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}
+                      className="rounded-3xl glass-panel overflow-hidden mb-6 border border-white/5">
+                      <div className="p-6 border-b border-white/5 bg-slate-900/30 flex items-center justify-between">
+                        <h3 className="text-base font-semibold text-slate-100 flex items-center gap-3">
+                          <span className={`w-1.5 h-5 rounded-full shadow-sm ${editInvId ? "bg-amber-400 shadow-amber-500/40" : "bg-violet-400 shadow-violet-500/40"}`} />
+                          {editInvId ? "Edit Product" : "New Inventory Product"}
+                        </h3>
+                        <button onClick={() => { setShowAddInv(false); setEditInvId(null); }} className="p-2 text-slate-400 hover:text-slate-200 hover:bg-white/5 rounded-xl transition-all"><X size={16} /></button>
+                      </div>
+                      <div className="p-6">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+                          <div className="lg:col-span-2">
+                            <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Item Name *</label>
+                            <input type="text" required value={newInvItem.name} onChange={e => setNewInvItem(p => ({ ...p, name: e.target.value }))} placeholder="e.g. 8GB DDR4 RAM 3200MHz"
+                              className="w-full rounded-xl px-4 py-2.5 text-xs glass-input transition-all" />
+                          </div>
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Category</label>
+                            <select
+                              value={isCustomCategory ? "Other" : (newInvItem.category || "General Parts")}
+                              onChange={e => {
+                                const val = e.target.value;
+                                if (val === "Other") {
+                                  setIsCustomCategory(true);
+                                  setNewInvItem(p => ({ ...p, category: "Other" }));
+                                } else {
+                                  setIsCustomCategory(false);
+                                  setNewInvItem(p => ({ ...p, category: val }));
+                                }
+                              }}
+                              className="w-full rounded-xl px-4 py-2.5 text-xs glass-input transition-all cursor-pointer">
+                              {INVENTORY_CATEGORIES.filter(c => c !== "All").map(c => <option key={c} value={c} className="bg-slate-900 text-white">{c}</option>)}
+                            </select>
+                            {isCustomCategory && (
+                              <input
+                                type="text"
+                                placeholder="Type custom category name..."
+                                value={customCategoryInput}
+                                onChange={e => setCustomCategoryInput(e.target.value)}
+                                className="w-full rounded-xl px-4 py-2.5 text-xs glass-input transition-all mt-2 placeholder:text-slate-600 border-violet-500/40"
+                              />
+                            )}
+                          </div>
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Stock Quantity *</label>
+                            <input
+                              type="number"
+                              min="0"
+                              required
+                              value={newInvItem.quantity === undefined ? "" : newInvItem.quantity}
+                              onChange={e => {
+                                const val = e.target.value;
+                                setNewInvItem(p => ({ ...p, quantity: val === "" ? undefined : Number(val) }));
+                              }}
+                              placeholder="1"
+                              className="w-full rounded-xl px-4 py-2.5 text-xs glass-input transition-all"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Selling Price (₹) *</label>
+                            <input
+                              type="number"
+                              min="0"
+                              required
+                              value={newInvItem.price === undefined ? "" : newInvItem.price}
+                              onChange={e => {
+                                const val = e.target.value;
+                                setNewInvItem(p => ({ ...p, price: val === "" ? undefined : Number(val) }));
+                              }}
+                              placeholder="1500"
+                              className="w-full rounded-xl px-4 py-2.5 text-xs glass-input transition-all"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Cost/Buying Price (₹)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={newInvItem.cost_price === undefined ? "" : newInvItem.cost_price}
+                              onChange={e => {
+                                const val = e.target.value;
+                                setNewInvItem(p => ({ ...p, cost_price: val === "" ? undefined : Number(val) }));
+                              }}
+                              placeholder="1000"
+                              className="w-full rounded-xl px-4 py-2.5 text-xs glass-input transition-all"
+                            />
+                          </div>
+                          <div className="lg:col-span-5 flex items-center justify-end gap-3 pt-2">
+                            <button type="button" onClick={() => { setShowAddInv(false); setEditInvId(null); }} className="px-5 py-2.5 rounded-xl text-xs mono uppercase tracking-widest text-slate-400 hover:text-white bg-white/5 transition-all">
+                              Cancel
+                            </button>
+                            <button type="button" onClick={saveInventoryItem} className="px-6 py-2.5 rounded-xl text-xs mono uppercase tracking-widest text-white bg-violet-600 hover:bg-violet-500 shadow-lg shadow-violet-500/20 font-medium transition-all">
+                              {editInvId ? "Save Changes" : "Add to Stock"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Mobile Grid Cards / Laptop Table View */}
+                <div className="rounded-3xl glass-panel overflow-hidden border border-white/5">
+                  <div className="flex items-center justify-between px-6 py-5 border-b border-white/5 bg-gradient-to-r from-violet-500/10 via-transparent to-transparent">
+                    <h2 className="font-semibold text-slate-100 text-lg flex items-center gap-3">
+                      <span className="w-1.5 h-6 bg-violet-500 rounded-full shadow-[0_0_10px_rgba(139,92,246,0.6)]" />
+                      Product Inventory
+                    </h2>
+                    <span className="text-[10px] mono text-violet-300/70 bg-violet-500/10 px-3 py-1 rounded-full border border-violet-500/20">{filteredInventory.length} items</span>
+                  </div>
+
+                  {/* Responsive Cards for Phone */}
+                  <div className="block lg:hidden divide-y divide-white/5">
+                    {filteredInventory.map(item => {
+                      const isLow = item.quantity > 0 && item.quantity <= 2;
+                      const isOut = item.quantity === 0;
+                      return (
+                        <div key={item.id} className="p-5 space-y-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <span className="text-[9px] mono uppercase tracking-widest px-2.5 py-0.5 rounded-md bg-white/5 text-slate-400 border border-white/10">{item.category || "General"}</span>
+                              <h3 className="text-base font-semibold text-slate-100 mt-1">{item.name}</h3>
+                            </div>
+                            <span className={`text-[10px] mono uppercase font-semibold px-3 py-1 rounded-full border ${isOut ? "bg-rose-500/10 border-rose-500/30 text-rose-400" : isLow ? "bg-amber-500/10 border-amber-500/30 text-amber-400" : "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"}`}>
+                              {isOut ? "OUT OF STOCK" : isLow ? `LOW: ${item.quantity} LEFT` : `${item.quantity} IN STOCK`}
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-2 gap-3 pt-2 text-xs mono bg-slate-900/30 p-3 rounded-2xl border border-white/5">
+                            <div>
+                              <span className="text-slate-500 text-[10px] block">Selling Price</span>
+                              <span className="text-emerald-400 font-semibold text-sm">{fmt(item.price)}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500 text-[10px] block">Buying / Cost</span>
+                              <span className="text-slate-300 font-semibold text-sm">{item.cost_price ? fmt(item.cost_price) : "—"}</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between pt-2">
+                            <div className="text-xs mono text-slate-400">
+                              Stock Qty: <strong className="text-white">{item.quantity} units</strong>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button onClick={() => startEditInventory(item)} className="flex items-center gap-1 px-3 py-1.5 bg-violet-600/20 text-violet-300 hover:bg-violet-600/30 border border-violet-500/30 rounded-xl text-xs transition-all font-medium">
+                                <Edit2 size={13} /> Edit Product
+                              </button>
+                              <button onClick={() => deleteInventoryItem(item.id)} className="p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all" title="Delete">
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {filteredInventory.length === 0 && (
+                      <div className="p-12 text-center text-slate-500 text-xs mono">No items in stock matching filter</div>
+                    )}
+                  </div>
+
+                  {/* Laptop / Desktop Table View */}
+                  <div className="hidden lg:block overflow-x-auto">
+                    <table className="w-full text-left whitespace-nowrap">
+                      <thead>
+                        <tr className="bg-violet-500/5 border-b border-white/5">
+                          {["Product Name", "Category", "Stock Status", "Stock Quantity", "Cost Price", "Selling Price", "Total Stock Value", "Actions"].map(h => (
+                            <th key={h} className="px-6 py-4 text-[10px] mono uppercase tracking-widest text-slate-400 font-normal">{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {filteredInventory.map(item => {
+                          const isLow = item.quantity > 0 && item.quantity <= 2;
+                          const isOut = item.quantity === 0;
+                          return (
+                            <tr key={item.id} className="hover:bg-white/[0.02] transition-colors group">
+                              <td className="px-6 py-5">
+                                <span className="text-sm font-semibold text-slate-200 block">{item.name}</span>
+                              </td>
+                              <td className="px-6 py-5">
+                                <span className="text-[10px] mono uppercase tracking-widest px-3 py-1 rounded-md bg-white/5 text-slate-300 border border-white/10">{item.category || "General"}</span>
+                              </td>
+                              <td className="px-6 py-5">
+                                <span className={`text-[10px] mono uppercase font-semibold px-3 py-1 rounded-full border ${isOut ? "bg-rose-500/10 border-rose-500/30 text-rose-400" : isLow ? "bg-amber-500/10 border-amber-500/30 text-amber-400" : "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"}`}>
+                                  {isOut ? "OUT OF STOCK" : isLow ? `LOW STOCK` : `AVAILABLE`}
+                                </span>
+                              </td>
+                              <td className="px-6 py-5 text-sm mono font-semibold text-slate-100">
+                                {item.quantity} units
+                              </td>
+                              <td className="px-6 py-5 text-xs mono text-slate-400">
+                                {item.cost_price ? fmt(item.cost_price) : "—"}
+                              </td>
+                              <td className="px-6 py-5 text-sm mono font-semibold text-emerald-400">
+                                {fmt(item.price)}
+                              </td>
+                              <td className="px-6 py-5 text-xs mono text-slate-300">
+                                {fmt(item.quantity * item.price)}
+                              </td>
+                              <td className="px-6 py-5">
+                                <div className="flex items-center gap-2 justify-end">
+                                  <button onClick={() => startEditInventory(item)} className="flex items-center gap-1 px-3 py-1.5 bg-violet-600/20 text-violet-300 hover:bg-violet-600/30 border border-violet-500/30 rounded-xl text-xs transition-all font-medium">
+                                    <Edit2 size={13} /> Edit
+                                  </button>
+                                  <button onClick={() => deleteInventoryItem(item.id)} className="p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all" title="Delete">
+                                    <Trash2 size={15} />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {filteredInventory.length === 0 && (
+                          <tr><td colSpan={8} className="py-16 text-center">
+                            <div className="w-16 h-16 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-4 border border-white/5">
+                              <Package size={24} className="text-slate-500" />
+                            </div>
+                            <p className="text-xs mono text-slate-400 uppercase tracking-widest">No products found</p>
+                            <button onClick={() => setShowAddInv(true)} className="mt-4 text-[10px] mono text-violet-400 uppercase tracking-widest hover:text-violet-300 transition-colors">Add your first product</button>
+                          </td></tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
             {/* ════════════════ SECURITY TAB ════════════════ */}
             {activeTab === "security" && isMaster && (
               <motion.div key="security" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
@@ -1259,82 +1837,75 @@ export default function AdminPage() {
                       </form>
                     </div>
 
-                    {/* Create Admin */}
+                    {/* Create New Admin */}
                     <div className="rounded-3xl glass-panel p-6 border border-white/5">
                       <h3 className="text-base font-semibold text-slate-100 mb-6 flex items-center gap-3">
-                        <span className="w-1.5 h-5 bg-emerald-500 rounded-full shadow-[0_0_10px_rgba(52,211,153,0.5)]" />
-                        Create Sub-Admin
+                        <span className="w-1.5 h-5 bg-emerald-500 rounded-full shadow-[0_0_10px_rgba(16,185,129,0.6)]" />
+                        Create Admin Account
                       </h3>
                       <form onSubmit={handleAddAdmin} className="space-y-4">
-                        <input type="email" required value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)} placeholder="Email address"
-                          className="w-full rounded-2xl px-4 py-3.5 text-sm glass-input transition-all placeholder:text-slate-600" />
-                        <div className="relative">
-                          <input type={showNewPassword ? "text" : "password"} required minLength={6} value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)} placeholder="Password"
-                            className="w-full rounded-2xl px-4 py-3.5 pr-12 text-sm glass-input transition-all placeholder:text-slate-600" />
-                          <button type="button" onClick={() => setShowNewPassword(!showNewPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-all">
-                            {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                          </button>
+                        <div>
+                          <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">New Admin Email</label>
+                          <input type="email" required value={newAdminEmail} onChange={e => setNewAdminEmail(e.target.value)} placeholder="admin2@pcfix.com"
+                            className="w-full rounded-2xl px-4 py-3.5 text-sm glass-input transition-all placeholder:text-slate-600" />
                         </div>
-                        {newAdminError && <p className="text-xs text-rose-400 mono bg-rose-500/10 border border-rose-500/20 px-4 py-2.5 rounded-xl">{newAdminError}</p>}
-                        {newAdminSuccess && <p className="text-xs text-emerald-400 mono bg-emerald-500/10 border border-emerald-500/20 px-4 py-2.5 rounded-xl">{newAdminSuccess}</p>}
-                        <button type="submit" disabled={newAdminLoading}
-                          className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs mono uppercase tracking-widest rounded-2xl transition-all duration-300 shadow-lg shadow-emerald-500/20 disabled:opacity-40 font-medium">
-                          {newAdminLoading ? "Creating..." : "Authorize Admin"}
+                        <div>
+                          <label className="text-[10px] mono uppercase tracking-widest text-slate-400 block mb-2">Initial Password</label>
+                          <div className="relative">
+                            <input type={showNewPassword ? "text" : "password"} required minLength={6} value={newAdminPassword} onChange={e => setNewAdminPassword(e.target.value)} placeholder="••••••••"
+                              className="w-full rounded-2xl px-4 py-3.5 text-sm glass-input transition-all placeholder:text-slate-600 pr-12" />
+                            <button type="button" onClick={() => setShowNewPassword(!showNewPassword)} className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200">
+                              {showNewPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                            </button>
+                          </div>
+                        </div>
+                        {newAdminError && <p className="text-xs text-rose-400 mono">{newAdminError}</p>}
+                        {newAdminSuccess && <p className="text-xs text-emerald-400 mono">{newAdminSuccess}</p>}
+                        <button type="submit" disabled={newAdminLoading} className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs mono uppercase tracking-widest rounded-2xl transition-all duration-300 shadow-lg shadow-emerald-500/20 font-medium disabled:opacity-50">
+                          {newAdminLoading ? "Creating..." : "Create Account"}
                         </button>
                       </form>
                     </div>
                   </div>
 
-                  {/* Admin List */}
-                  <div className="rounded-3xl glass-panel overflow-hidden border border-white/5">
-                    <div className="p-6 border-b border-white/5 bg-gradient-to-r from-violet-500/10 via-transparent to-transparent flex items-center gap-3">
-                      <div className="p-2 bg-violet-500/20 rounded-xl border border-violet-500/30">
-                        <Users size={16} className="text-violet-400" />
-                      </div>
-                      <div>
-                        <h3 className="text-base font-semibold text-slate-100">Authorized Personnel</h3>
-                        <p className="text-[10px] mono text-slate-400">{adminsList.length} accounts registered</p>
-                      </div>
+                  {/* Admin User Management */}
+                  <div className="rounded-3xl glass-panel p-6 border border-white/5 h-fit">
+                    <div className="flex items-center justify-between mb-6">
+                      <h3 className="text-base font-semibold text-slate-100 flex items-center gap-3">
+                        <span className="w-1.5 h-5 bg-sky-500 rounded-full shadow-[0_0_10px_rgba(14,165,233,0.6)]" />
+                        Admin Privileges
+                      </h3>
+                      <span className="text-[10px] mono text-slate-400 bg-white/5 px-3 py-1 rounded-full">{adminsList.length} Accounts</span>
                     </div>
+
                     {loadingAdmins ? (
-                      <div className="p-12 text-center">
-                        <div className="w-8 h-8 border-2 border-violet-500/20 border-t-violet-500 rounded-full animate-spin mx-auto mb-4" />
-                        <p className="text-[10px] mono text-slate-400 uppercase tracking-widest">Loading personnel...</p>
-                      </div>
+                      <div className="p-8 text-center text-xs mono text-slate-500">Loading admins list...</div>
                     ) : (
-                      <div className="divide-y divide-white/5">
-                        {adminsList.map(admin => {
-                          const isMe = session?.user?.id === admin.id;
-                          const isDeactivated = admin.banned_until != null;
-                          return (
-                            <div key={admin.id} className={`px-6 py-5 flex items-center justify-between transition-colors ${isDeactivated ? "bg-rose-500/5" : "hover:bg-white/[0.02]"}`}>
-                              <div className="flex items-center gap-4">
-                                <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-semibold ${isDeactivated ? "bg-rose-500/20 text-rose-400 border border-rose-500/30" : "bg-violet-500/20 text-violet-300 border border-violet-500/30"}`}>
-                                  {admin.email?.charAt(0).toUpperCase()}
-                                </div>
-                                <div>
-                                  <div className="flex items-center gap-2 mb-1">
-                                    <p className="text-sm font-medium text-slate-200">{admin.email}</p>
-                                    {isMe && <span className="text-[8px] mono bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-md uppercase tracking-wider">You</span>}
-                                    {isDeactivated && <span className="text-[8px] mono bg-rose-500/15 text-rose-400 border border-rose-500/20 px-2 py-0.5 rounded-md uppercase tracking-wider">Revoked</span>}
-                                  </div>
-                                  <p className="text-[10px] mono text-slate-500">Since {new Date(admin.created_at).toLocaleDateString()}</p>
-                                </div>
+                      <div className="space-y-3">
+                        {adminsList.map(a => (
+                          <div key={a.id} className="flex items-center justify-between p-4 rounded-2xl border border-white/5 bg-slate-900/30 hover:bg-white/[0.02] transition-all">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-9 h-9 rounded-xl bg-violet-500/10 border border-violet-500/20 flex items-center justify-center text-violet-400 font-semibold text-xs flex-shrink-0">
+                                {a.email.charAt(0).toUpperCase()}
                               </div>
-                              {!isMe && (
-                                <div className="flex gap-2">
-                                  <button onClick={() => handleDeactivateAdmin(admin.id, isDeactivated)}
-                                    className={`text-[9px] mono px-3 py-2 rounded-xl uppercase tracking-widest font-medium transition-all border ${isDeactivated ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20" : "bg-amber-500/10 text-amber-400 border-amber-500/20 hover:bg-amber-500/20"}`}>
-                                    {isDeactivated ? "Restore" : "Revoke"}
-                                  </button>
-                                  <button onClick={() => handleDeleteAdmin(admin.id)} className="p-2 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all">
-                                    <Trash2 size={15} />
-                                  </button>
-                                </div>
-                              )}
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-slate-200 truncate">{a.email}</p>
+                                <span className="text-[9px] mono text-slate-500">{new Date(a.created_at).toLocaleDateString()}</span>
+                              </div>
                             </div>
-                          );
-                        })}
+                            {a.email !== "admin@pcfix.com" && (
+                              <div className="flex items-center gap-2">
+                                <button onClick={() => handleDeactivateAdmin(a.id, a.user_metadata?.banned)}
+                                  className={`px-3 py-1.5 rounded-xl text-[10px] mono uppercase font-medium transition-all ${a.user_metadata?.banned ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-amber-500/10 text-amber-400 border border-amber-500/20"}`}>
+                                  {a.user_metadata?.banned ? "Activate" : "Deactivate"}
+                                </button>
+                                <button onClick={() => handleDeleteAdmin(a.id)} className="p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-xl transition-all">
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -1342,10 +1913,11 @@ export default function AdminPage() {
               </motion.div>
             )}
           </AnimatePresence>
+
         </div>
       </main>
 
-      {/* ── Logout Confirmation Modal ── */}
+      {/* ── Sign Out Confirm Modal ── */}
       <AnimatePresence>
         {showLogoutConfirm && (
           <motion.div
