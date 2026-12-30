@@ -103,6 +103,7 @@ export default function AdminPage() {
   // Daysheet state
   const [dayEntries, setDayEntries] = useState<DayEntry[]>([]);
   const [dsFilterMonth, setDsFilterMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [dsFilterDate, setDsFilterDate] = useState("");
   const [dsSearch, setDsSearch] = useState("");
   const [dsFilterType, setDsFilterType] = useState<"all" | "income" | "expense">("all");
   const [showAddEntry, setShowAddEntry] = useState(false);
@@ -117,8 +118,6 @@ export default function AdminPage() {
     stock_item_id: ""
   });
   const [editEntryId, setEditEntryId] = useState<string | null>(null);
-  const [batchCleanup, setBatchCleanup] = useState<{ start: string; end: string; isDue: boolean; count: number } | null>(null);
-  const [isProcessingCleanup, setIsProcessingCleanup] = useState(false);
 
   // Daysheet Searchable Stock Selector
   const [stockSearchTerm, setStockSearchTerm] = useState("");
@@ -149,6 +148,7 @@ export default function AdminPage() {
   // UI state
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [paymentDue, setPaymentDue] = useState<{ active: boolean; amount: number } | null>(null);
 
   // ── Theme Detection ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -168,15 +168,33 @@ export default function AdminPage() {
   };
 
   // ── Supabase Auth ────────────────────────────────────────────────────────────
+  const applyVerifiedSession = async (s: any) => {
+    setSession(s);
+    if (!s) {
+      setPaymentDue(null);
+      setLoadingAuth(false);
+      return;
+    }
+    const { data: { user } } = await supabase.auth.getUser();
+    const due = user?.email !== "admin@pcfix.com" ? user?.app_metadata?.payment_due : null;
+    if (due?.active && Number(due.amount) > 0) {
+      setPaymentDue({ active: true, amount: Number(due.amount) });
+      setLoadingAuth(false);
+      return;
+    }
+    setPaymentDue(null);
+    setLoadingAuth(false);
+    fetchData();
+    fetchDaysheet();
+    fetchInventory();
+  };
+
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setLoadingAuth(false);
-      if (session) { fetchData(); fetchDaysheet(); fetchInventory(); }
+      applyVerifiedSession(session);
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => {
-      setSession(s);
-      if (s) { fetchData(); fetchDaysheet(); fetchInventory(); }
+      applyVerifiedSession(s);
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -198,26 +216,6 @@ export default function AdminPage() {
       return;
     }
     setDayEntries(data || []);
-    if (data && data.length > 0) {
-      const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date));
-      const oldest = sorted[0].date;
-      const oldestDate = new Date(oldest);
-      const start = new Date(oldestDate.getFullYear(), oldestDate.getMonth(), 1);
-      const end = new Date(oldestDate.getFullYear(), oldestDate.getMonth() + 6, 0);
-      
-      const startStr = start.toISOString().split("T")[0];
-      const endStr = end.toISOString().split("T")[0];
-      const isDue = new Date() > end;
-      const batchItems = data.filter(e => e.date >= startStr && e.date <= endStr);
-      
-      if (isDue && batchItems.length > 0) {
-        setBatchCleanup({ start: startStr, end: endStr, isDue, count: batchItems.length });
-      } else {
-        setBatchCleanup(null);
-      }
-    } else {
-      setBatchCleanup(null);
-    }
   };
 
   // ── Fetch Inventory & Daily Low Stock Check ─────────────────────────────────
@@ -256,53 +254,24 @@ export default function AdminPage() {
     localStorage.setItem("pcfix_low_stock_warned_date", today());
   };
 
-  const handleBatchCleanup = async () => {
-    if (!batchCleanup) return;
-    const confirmMsg = `WARNING: This will download ${batchCleanup.count} entries from ${batchCleanup.start} to ${batchCleanup.end} and then PERMANENTLY DELETE them from the system.\n\nProceed?`;
-    if (!confirm(confirmMsg)) return;
-    
-    setIsProcessingCleanup(true);
-    try {
-      const { data, error: fetchErr } = await supabase
-        .from("daysheet")
-        .select("*")
-        .gte("date", batchCleanup.start)
-        .lte("date", batchCleanup.end)
-        .order("date", { ascending: true });
-        
-      if (fetchErr || !data) throw fetchErr;
-
-      const worksheet = XLSX.utils.json_to_sheet(data.map(e => ({
-        Date: e.date,
-        Type: e.type.toUpperCase(),
-        Category: e.category,
-        Description: e.description,
-        "Buy Rate": e.buying_rate || 0,
-        "Sell Rate": e.selling_rate || 0,
-        Quantity: e.quantity || 1,
-        Amount: e.amount,
-        "Created At": new Date(e.created_at).toLocaleString()
-      })));
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, "Daysheet");
-      XLSX.writeFile(workbook, `Daysheet_Batch_${batchCleanup.start}_to_${batchCleanup.end}.xlsx`);
-
-      const { error: delErr } = await supabase
-        .from("daysheet")
-        .delete()
-        .gte("date", batchCleanup.start)
-        .lte("date", batchCleanup.end);
-        
-      if (delErr) throw delErr;
-
-      alert("Batch successfully downloaded and deleted.");
-      fetchDaysheet();
-    } catch (err: any) {
-      console.error(err);
-      alert("Error during batch process: " + err.message);
-    } finally {
-      setIsProcessingCleanup(false);
-    }
+  const handleExportExcel = () => {
+    if (filteredEntries.length === 0) return;
+    const rows = [...filteredEntries].reverse().map(e => ({
+      Date: e.date,
+      Type: e.type.toUpperCase(),
+      Category: e.category,
+      Description: e.description,
+      "Buy Rate": e.buying_rate || 0,
+      "Sell Rate": e.selling_rate || 0,
+      Quantity: e.quantity || 1,
+      Amount: e.amount,
+      "Created At": new Date(e.created_at).toLocaleString()
+    }));
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Daysheet");
+    const label = dsFilterDate || dsFilterMonth || "All";
+    XLSX.writeFile(workbook, `Daysheet_${label}.xlsx`);
   };
 
   const fetchAdmins = async (token: string) => {
@@ -419,6 +388,29 @@ export default function AdminPage() {
     const { data: { session } } = await supabase.auth.getSession();
     await fetch("/api/admin/users", { method: "PUT", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` }, body: JSON.stringify({ id, deactivate: !isDeactivated }) });
     if (session) fetchAdmins(session.access_token);
+  };
+
+  const handlePaymentLock = async (id: string, isLocked: boolean) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+    let payload: any = { id, payment_due: null };
+    if (!isLocked) {
+      const input = prompt("Enter payment due amount (₹):");
+      if (input === null) return;
+      const amount = Number(input.trim());
+      if (!Number.isFinite(amount) || amount <= 0) return alert("Enter a valid positive amount.");
+      payload = { id, payment_due: { active: true, amount } };
+    } else if (!confirm("Clear payment warning and unlock this user?")) {
+      return;
+    }
+    const res = await fetch("/api/admin/users", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) return alert(data.error || "Failed to update payment lock.");
+    fetchAdmins(session.access_token);
   };
 
   // ── Daysheet Actions ─────────────────────────────────────────────────────────
@@ -598,13 +590,15 @@ export default function AdminPage() {
 
   const filteredEntries = useMemo(() => {
     let entries = [...dayEntries];
-    if (dsFilterMonth) {
+    if (dsFilterDate) {
+      entries = entries.filter(e => e.date === dsFilterDate);
+    } else if (dsFilterMonth) {
       entries = entries.filter(e => e.date.startsWith(dsFilterMonth));
     }
     if (dsFilterType !== "all") entries = entries.filter(e => e.type === dsFilterType);
     if (dsSearch) entries = entries.filter(e => e.description.toLowerCase().includes(dsSearch.toLowerCase()) || e.category.toLowerCase().includes(dsSearch.toLowerCase()));
     return entries;
-  }, [dayEntries, dsFilterMonth, dsFilterType, dsSearch]);
+  }, [dayEntries, dsFilterDate, dsFilterMonth, dsFilterType, dsSearch]);
 
   const dsStats = useMemo(() => {
     const income = filteredEntries.filter(e => e.type === "income").reduce((s, e) => s + e.amount, 0);
@@ -742,8 +736,47 @@ export default function AdminPage() {
     );
   }
 
-  // ── MAIN DASHBOARD ────────────────────────────────────────────────────────────
+  // ── PAYMENT LOCK SCREEN ──────────────────────────────────────────────────────
   const isMaster = session?.user?.email === "admin@pcfix.com";
+
+  if (!isMaster && paymentDue?.active) {
+    return (
+      <div className="min-h-screen bg-[#0f172a] flex items-center justify-center p-6 text-slate-200">
+        <div className="w-full max-w-md rounded-3xl border border-amber-500/20 bg-slate-900/70 backdrop-blur-xl p-8 text-center shadow-2xl">
+          <div className="w-14 h-14 mx-auto mb-5 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+            <AlertTriangle size={28} />
+          </div>
+          <h1 className="text-xl font-bold text-slate-100 mb-2">Payment Pending</h1>
+          <p className="text-sm text-slate-400 mb-6">
+            Access to the admin panel is temporarily locked until the pending payment is completed.
+          </p>
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 py-4 px-5 mb-6">
+            <p className="text-[10px] uppercase tracking-widest text-amber-300/80 mb-1">Amount Due</p>
+            <p className="text-3xl font-bold text-amber-300">{fmt(paymentDue.amount)}</p>
+          </div>
+          <p className="text-xs text-slate-500 mb-6">
+            Contact the administrator to complete payment and restore access.
+          </p>
+          <div className="flex gap-3 justify-center">
+            <button
+              onClick={() => applyVerifiedSession(session)}
+              className="px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium uppercase tracking-wider transition-all"
+            >
+              Check Status
+            </button>
+            <button
+              onClick={() => supabase.auth.signOut()}
+              className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 text-xs font-medium uppercase tracking-wider transition-all"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── MAIN DASHBOARD ────────────────────────────────────────────────────────────
 
   return (
     <div
@@ -1156,9 +1189,15 @@ export default function AdminPage() {
                     </div>
 
                     <div className="relative">
-                      <input type="month" value={dsFilterMonth} onChange={e => setDsFilterMonth(e.target.value)}
+                      <input type="month" value={dsFilterMonth} onChange={e => { setDsFilterMonth(e.target.value); if (e.target.value) setDsFilterDate(""); }}
                         className="px-4 py-2.5 text-xs rounded-2xl glass-input transition-all cursor-pointer min-w-[130px]" />
-                      {dsFilterMonth && <button onClick={() => setDsFilterMonth("")} className="absolute -right-2 -top-2 w-5 h-5 bg-rose-500 hover:bg-rose-400 rounded-full text-white flex items-center justify-center shadow-lg transition-all" title="Clear Filter (Show All Time)"><X size={10} /></button>}
+                      {dsFilterMonth && <button onClick={() => setDsFilterMonth("")} className="absolute -right-2 -top-2 w-5 h-5 bg-rose-500 hover:bg-rose-400 rounded-full text-white flex items-center justify-center shadow-lg transition-all" title="Clear Month Filter"><X size={10} /></button>}
+                    </div>
+
+                    <div className="relative">
+                      <input type="date" value={dsFilterDate} onChange={e => { setDsFilterDate(e.target.value); if (e.target.value) setDsFilterMonth(""); }}
+                        className="px-4 py-2.5 text-xs rounded-2xl glass-input transition-all cursor-pointer min-w-[130px]" />
+                      {dsFilterDate && <button onClick={() => setDsFilterDate("")} className="absolute -right-2 -top-2 w-5 h-5 bg-rose-500 hover:bg-rose-400 rounded-full text-white flex items-center justify-center shadow-lg transition-all" title="Clear Date Filter"><X size={10} /></button>}
                     </div>
 
                     <div className="relative flex-1 min-w-[160px]">
@@ -1166,6 +1205,11 @@ export default function AdminPage() {
                       <input type="text" placeholder="Search entries…" value={dsSearch} onChange={e => setDsSearch(e.target.value)}
                         className="w-full pl-10 pr-4 py-2.5 text-xs rounded-2xl glass-input transition-all" />
                     </div>
+
+                    <button onClick={handleExportExcel} disabled={filteredEntries.length === 0}
+                      className="flex items-center gap-2 px-5 py-3 rounded-2xl text-[10px] font-medium mono uppercase tracking-widest text-white transition-all duration-300 bg-emerald-600 hover:bg-emerald-500 shadow-lg shadow-emerald-500/20 hover:shadow-emerald-500/40 hover:-translate-y-0.5 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:translate-y-0">
+                      <Download size={14} /> Export Excel
+                    </button>
 
                     <button onClick={() => { setShowAddEntry(true); setEditEntryId(null); setNewEntry({ type: "income", date: today(), category: "Service Charge", amount: 0, description: "", quantity: 1, entryMode: "manual", stock_item_id: "" }); setStockSearchTerm(""); setStockDropdownOpen(false); }}
                       className="flex items-center gap-2 px-5 py-3 rounded-2xl text-[10px] font-medium mono uppercase tracking-widest text-white transition-all duration-300 bg-violet-600 hover:bg-violet-500 shadow-lg shadow-violet-500/20 hover:shadow-violet-500/40 hover:-translate-y-0.5">
@@ -1431,33 +1475,6 @@ export default function AdminPage() {
                     </motion.div>
                   )}
                 </AnimatePresence>
-
-                {/* Batch Cleanup Banner */}
-                {batchCleanup && (
-                  <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}
-                    className="mb-6 p-4 rounded-2xl border flex flex-col sm:flex-row items-center justify-between gap-4 glass-panel border-amber-500/20 bg-amber-500/5">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-400">
-                        <AlertTriangle size={20} />
-                      </div>
-                      <div>
-                        <h4 className="text-sm font-bold text-amber-100">6-Month Cleanup Due</h4>
-                        <p className="text-xs text-amber-500/70">Data from {batchCleanup.start} to {batchCleanup.end} ({batchCleanup.count} entries) is ready for archival.</p>
-                      </div>
-                    </div>
-                    <button 
-                      onClick={handleBatchCleanup}
-                      disabled={isProcessingCleanup}
-                      className="flex items-center gap-2 px-5 py-2.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs mono uppercase tracking-widest transition-all shadow-md shadow-amber-900/20 disabled:opacity-50">
-                      {isProcessingCleanup ? (
-                        <div className="w-4 h-4 border-2 border-white/30 border-t-white animate-spin rounded-full" />
-                      ) : (
-                        <Download size={14} />
-                      )}
-                      Download & Cleanup
-                    </button>
-                  </motion.div>
-                )}
 
                 {/* Entries Table */}
                 <div className="rounded-3xl glass-panel overflow-hidden border border-white/5">
@@ -1894,7 +1911,11 @@ export default function AdminPage() {
                               </div>
                             </div>
                             {a.email !== "admin@pcfix.com" && (
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap justify-end">
+                                <button onClick={() => handlePaymentLock(a.id, !!a.app_metadata?.payment_due?.active)}
+                                  className={`px-3 py-1.5 rounded-xl text-[10px] mono uppercase font-medium transition-all ${a.app_metadata?.payment_due?.active ? "bg-rose-500/15 text-rose-400 border border-rose-500/30 hover:bg-rose-500/25" : "bg-sky-500/10 text-sky-400 border border-sky-500/20 hover:bg-sky-500/20"}`}>
+                                  {a.app_metadata?.payment_due?.active ? `Clear ₹${a.app_metadata.payment_due.amount}` : "Payment Lock"}
+                                </button>
                                 <button onClick={() => handleDeactivateAdmin(a.id, a.user_metadata?.banned)}
                                   className={`px-3 py-1.5 rounded-xl text-[10px] mono uppercase font-medium transition-all ${a.user_metadata?.banned ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-amber-500/10 text-amber-400 border border-amber-500/20"}`}>
                                   {a.user_metadata?.banned ? "Activate" : "Deactivate"}

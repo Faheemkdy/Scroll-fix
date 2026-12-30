@@ -77,15 +77,41 @@ export async function PUT(request: Request) {
     if (auth.error) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
     const supabaseAdmin = getAdminClient();
-    const { id, deactivate } = await request.json();
+    const { id, deactivate, payment_due } = await request.json();
 
     if (!id) return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
 
-    const banDuration = deactivate ? '876000h' : 'none';
-    const { data, error } = await supabaseAdmin.auth.admin.updateUserById(id, {
-      ban_duration: banDuration
-    });
+    const { data: target, error: getErr } = await supabaseAdmin.auth.admin.getUserById(id);
+    if (getErr || !target.user) return NextResponse.json({ error: getErr?.message || 'User not found' }, { status: 404 });
+    if (target.user.email === 'admin@pcfix.com') {
+      return NextResponse.json({ error: 'Cannot modify master admin.' }, { status: 403 });
+    }
 
+    const updatePayload: { ban_duration?: string; app_metadata?: Record<string, any> } = {};
+
+    if (typeof deactivate === 'boolean') {
+      updatePayload.ban_duration = deactivate ? '876000h' : 'none';
+    }
+
+    if (payment_due !== undefined) {
+      const nextAppMeta = { ...(target.user.app_metadata || {}) };
+      if (payment_due === null) {
+        delete nextAppMeta.payment_due;
+      } else {
+        const amount = Number(payment_due.amount);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return NextResponse.json({ error: 'Valid positive amount is required' }, { status: 400 });
+        }
+        nextAppMeta.payment_due = { active: true, amount };
+      }
+      updatePayload.app_metadata = nextAppMeta;
+    }
+
+    if (Object.keys(updatePayload).length === 0) {
+      return NextResponse.json({ error: 'No valid update fields provided' }, { status: 400 });
+    }
+
+    const { data, error } = await supabaseAdmin.auth.admin.updateUserById(id, updatePayload);
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ success: true, user: data.user });
   } catch (err: any) {
