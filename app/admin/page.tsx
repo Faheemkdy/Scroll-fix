@@ -103,7 +103,8 @@ export default function AdminPage() {
   // Daysheet state
   const [dayEntries, setDayEntries] = useState<DayEntry[]>([]);
   const [dsFilterMonth, setDsFilterMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [dsFilterDate, setDsFilterDate] = useState("");
+  const [dsFromDate, setDsFromDate] = useState("");
+  const [dsToDate, setDsToDate] = useState("");
   const [dsSearch, setDsSearch] = useState("");
   const [dsFilterType, setDsFilterType] = useState<"all" | "income" | "expense">("all");
   const [showAddEntry, setShowAddEntry] = useState(false);
@@ -270,7 +271,13 @@ export default function AdminPage() {
     const worksheet = XLSX.utils.json_to_sheet(rows);
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Daysheet");
-    const label = dsFilterDate || dsFilterMonth || "All";
+    const label = dsFromDate && dsToDate
+      ? `${dsFromDate}_to_${dsToDate}`
+      : dsFromDate
+        ? `from_${dsFromDate}`
+        : dsToDate
+          ? `to_${dsToDate}`
+          : dsFilterMonth || "All";
     XLSX.writeFile(workbook, `Daysheet_${label}.xlsx`);
   };
 
@@ -590,15 +597,16 @@ export default function AdminPage() {
 
   const filteredEntries = useMemo(() => {
     let entries = [...dayEntries];
-    if (dsFilterDate) {
-      entries = entries.filter(e => e.date === dsFilterDate);
+    if (dsFromDate || dsToDate) {
+      if (dsFromDate) entries = entries.filter(e => e.date >= dsFromDate);
+      if (dsToDate) entries = entries.filter(e => e.date <= dsToDate);
     } else if (dsFilterMonth) {
       entries = entries.filter(e => e.date.startsWith(dsFilterMonth));
     }
     if (dsFilterType !== "all") entries = entries.filter(e => e.type === dsFilterType);
     if (dsSearch) entries = entries.filter(e => e.description.toLowerCase().includes(dsSearch.toLowerCase()) || e.category.toLowerCase().includes(dsSearch.toLowerCase()));
     return entries;
-  }, [dayEntries, dsFilterDate, dsFilterMonth, dsFilterType, dsSearch]);
+  }, [dayEntries, dsFromDate, dsToDate, dsFilterMonth, dsFilterType, dsSearch]);
 
   const dsStats = useMemo(() => {
     const income = filteredEntries.filter(e => e.type === "income").reduce((s, e) => s + e.amount, 0);
@@ -1189,15 +1197,20 @@ export default function AdminPage() {
                     </div>
 
                     <div className="relative">
-                      <input type="month" value={dsFilterMonth} onChange={e => { setDsFilterMonth(e.target.value); if (e.target.value) setDsFilterDate(""); }}
+                      <input type="month" value={dsFilterMonth} onChange={e => { setDsFilterMonth(e.target.value); if (e.target.value) { setDsFromDate(""); setDsToDate(""); } }}
                         className="px-4 py-2.5 text-xs rounded-2xl glass-input transition-all cursor-pointer min-w-[130px]" />
                       {dsFilterMonth && <button onClick={() => setDsFilterMonth("")} className="absolute -right-2 -top-2 w-5 h-5 bg-rose-500 hover:bg-rose-400 rounded-full text-white flex items-center justify-center shadow-lg transition-all" title="Clear Month Filter"><X size={10} /></button>}
                     </div>
 
-                    <div className="relative">
-                      <input type="date" value={dsFilterDate} onChange={e => { setDsFilterDate(e.target.value); if (e.target.value) setDsFilterMonth(""); }}
-                        className="px-4 py-2.5 text-xs rounded-2xl glass-input transition-all cursor-pointer min-w-[130px]" />
-                      {dsFilterDate && <button onClick={() => setDsFilterDate("")} className="absolute -right-2 -top-2 w-5 h-5 bg-rose-500 hover:bg-rose-400 rounded-full text-white flex items-center justify-center shadow-lg transition-all" title="Clear Date Filter"><X size={10} /></button>}
+                    <div className="relative flex items-center gap-2">
+                      <input type="date" aria-label="From date" title="From Date" value={dsFromDate} max={dsToDate || undefined}
+                        onChange={e => { setDsFromDate(e.target.value); if (e.target.value) setDsFilterMonth(""); }}
+                        className="px-3 py-2.5 text-xs rounded-2xl glass-input transition-all cursor-pointer min-w-[125px]" />
+                      <span className="text-[10px] mono uppercase text-slate-500">to</span>
+                      <input type="date" aria-label="To date" title="To Date" value={dsToDate} min={dsFromDate || undefined}
+                        onChange={e => { setDsToDate(e.target.value); if (e.target.value) setDsFilterMonth(""); }}
+                        className="px-3 py-2.5 text-xs rounded-2xl glass-input transition-all cursor-pointer min-w-[125px]" />
+                      {(dsFromDate || dsToDate) && <button onClick={() => { setDsFromDate(""); setDsToDate(""); }} className="w-5 h-5 bg-rose-500 hover:bg-rose-400 rounded-full text-white flex items-center justify-center shadow-lg transition-all flex-shrink-0" title="Clear Date Range"><X size={10} /></button>}
                     </div>
 
                     <div className="relative flex-1 min-w-[160px]">
